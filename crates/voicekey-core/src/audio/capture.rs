@@ -23,6 +23,93 @@ fn get_device_name(dev: &Device) -> String {
         .unwrap_or_else(|_| dev.to_string())
 }
 
+/// Helper to identify dummy or null audio devices that capture only silence.
+pub fn is_dummy_or_null_device(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    lower.contains("discard all samples")
+        || lower.contains("generate zero samples")
+        || lower == "null"
+        || lower.starts_with("null ")
+}
+
+/// Ensure Linux audio input is unmuted when recording begins.
+#[cfg(target_os = "linux")]
+pub fn ensure_microphone_unmuted() {
+    let _ = std::process::Command::new("wpctl")
+        .args(["set-mute", "@DEFAULT_AUDIO_SOURCE@", "0"])
+        .output();
+    let _ = std::process::Command::new("pactl")
+        .args(["set-source-mute", "@DEFAULT_SOURCE@", "0"])
+        .output();
+    let _ = std::process::Command::new("amixer")
+        .args(["sset", "Capture", "cap"])
+        .output();
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn ensure_microphone_unmuted() {}
+
+/// Intelligently resolve the audio input device to use.
+///
+/// On Linux:
+/// If no specific device is requested, prefers the desktop sound server
+/// ("PipeWire Sound Server" or "Default ALSA Output") over raw hardware ALSA cards
+/// (which bypass PipeWire, break with Bluetooth headsets, and don't track system volume/mute).
+pub fn resolve_input_device(host: &Host, device_name: Option<&str>) -> Result<Device, CoreError> {
+    if let Some(name) = device_name {
+        let trimmed = name.trim();
+        if !trimmed.is_empty() && trimmed != "System Default" {
+            if let Ok(devices) = host.input_devices() {
+                for d in devices {
+                    if get_device_name(&d) == trimmed {
+                        return Ok(d);
+                    }
+                }
+            }
+            return Err(CoreError::Audio(format!("Device not found: {name}")));
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(devices) = host.input_devices() {
+            let devs: Vec<Device> = devices.collect();
+
+            // 1. Prefer PipeWire Sound Server if present
+            for d in &devs {
+                let name = get_device_name(d);
+                let lower = name.to_lowercase();
+                if lower.contains("pipewire") && !is_dummy_or_null_device(&name) {
+                    tracing::info!("Using PipeWire sound server input: {}", name);
+                    return Ok(d.clone());
+                }
+            }
+
+            // 2. Prefer Default ALSA / Media Server / Pulse if present
+            for d in &devs {
+                let name = get_device_name(d);
+                let lower = name.to_lowercase();
+                if (lower.contains("default") || lower.contains("pulse")) && !is_dummy_or_null_device(&name) {
+                    tracing::info!("Using default ALSA / Pulse input: {}", name);
+                    return Ok(d.clone());
+                }
+            }
+
+            // 3. Any non-null device
+            for d in &devs {
+                let name = get_device_name(d);
+                if !is_dummy_or_null_device(&name) {
+                    tracing::info!("Using audio input device: {}", name);
+                    return Ok(d.clone());
+                }
+            }
+        }
+    }
+
+    host.default_input_device()
+        .ok_or_else(|| CoreError::Audio("No default audio input device found".into()))
+}
+
 /// Enumerate audio devices and check input capabilities.
 pub struct AudioCaptureManager {
     host: Host,
@@ -35,12 +122,10 @@ impl AudioCaptureManager {
         }
     }
 
-    /// List all available audio input devices.
+    /// List all available audio input devices (excluding dummy/null devices).
     pub fn list_input_devices(&self) -> Result<Vec<AudioDeviceInfo>, CoreError> {
-        let default_name = self
-            .host
-            .default_input_device()
-            .map(|d| get_device_name(&d));
+        let default_device = resolve_input_device(&self.host, None).ok();
+        let default_name = default_device.as_ref().map(|d| get_device_name(d));
 
         let devices = self
             .host
@@ -50,6 +135,9 @@ impl AudioCaptureManager {
         let mut list = Vec::new();
         for dev in devices {
             let name = get_device_name(&dev);
+            if is_dummy_or_null_device(&name) {
+                continue;
+            }
             let is_default = default_name.as_deref() == Some(&name);
             let (channels, default_sample_rate) = match dev.default_input_config() {
                 Ok(cfg) => (cfg.channels(), cfg.sample_rate()),
@@ -68,9 +156,9 @@ impl AudioCaptureManager {
 
     /// Get the default audio input device if available.
     pub fn default_input_device(&self) -> Result<Option<AudioDeviceInfo>, CoreError> {
-        let dev = match self.host.default_input_device() {
-            Some(d) => d,
-            None => return Ok(None),
+        let dev = match resolve_input_device(&self.host, None) {
+            Ok(d) => d,
+            Err(_) => return Ok(None),
         };
 
         let name = get_device_name(&dev);
@@ -154,24 +242,10 @@ impl AudioRecorder {
             return Ok(());
         }
 
+        ensure_microphone_unmuted();
+
         let host = cpal::default_host();
-        let device = match &self.config.device_name {
-            Some(name) => {
-                let mut found = None;
-                if let Ok(devices) = host.input_devices() {
-                    for d in devices {
-                        if get_device_name(&d) == *name {
-                            found = Some(d);
-                            break;
-                        }
-                    }
-                }
-                found.ok_or_else(|| CoreError::Audio(format!("Device not found: {name}")))?
-            }
-            None => host
-                .default_input_device()
-                .ok_or_else(|| CoreError::Audio("No default audio input device found".into()))?,
-        };
+        let device = resolve_input_device(&host, self.config.device_name.as_deref())?;
 
         let stream_config = device
             .default_input_config()
@@ -418,6 +492,11 @@ mod tests {
         // Querying devices should safely return a Result without panicking
         let devices = mgr.list_input_devices();
         assert!(devices.is_ok());
+        let device_list = devices.unwrap();
+        // Null / dummy devices should be filtered out
+        for dev in &device_list {
+            assert!(!is_dummy_or_null_device(&dev.name));
+        }
 
         let default_dev = mgr.default_input_device();
         assert!(default_dev.is_ok());

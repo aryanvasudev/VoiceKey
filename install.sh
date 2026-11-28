@@ -160,6 +160,7 @@ fi
 log_step "3/5 Building release binaries with Cargo..."
 mkdir -p "$BIN_DIR"
 cd "$PROJECT_DIR"
+export WHISPER_DONT_GENERATE_BINDINGS=1
 
 if [[ "$CLI_ONLY" == true ]]; then
     cargo build --release -p voicekey-cli

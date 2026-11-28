@@ -436,7 +436,7 @@ pub fn spawn_actor() -> EngineHandle {
 
                             let vad = EnergyVad::default();
                             let has_voice = vad.has_speech(&samples);
-                            if !has_voice && duration_s < 0.5 {
+                            if !has_voice && (duration_s < 0.5 || rms < 0.0001) {
                                 info!(
                                     "No speech detected (RMS: {:.6}, Peak: {:.6}, Duration: {:.2}s), returning to Idle.",
                                     rms, peak, duration_s
@@ -444,6 +444,21 @@ pub fn spawn_actor() -> EngineHandle {
                                 voicekey_core::audio::play_sound_cue(
                                     voicekey_core::audio::SoundCue::Error,
                                 );
+                                #[cfg(target_os = "linux")]
+                                {
+                                    if rms < 0.0001 {
+                                        let _ = std::process::Command::new("notify-send")
+                                            .args([
+                                                "-a",
+                                                "VoiceKey",
+                                                "-t",
+                                                "3500",
+                                                "VoiceKey",
+                                                "⚠ Microphone input is silent (RMS: 0.0). Check if your microphone is muted or volume is low.",
+                                            ])
+                                            .spawn();
+                                    }
+                                }
                                 state = EngineState::Idle;
                                 let _ = state_tx.send(state);
                                 continue;
@@ -533,7 +548,7 @@ pub fn spawn_actor() -> EngineHandle {
                                 result.text
                             );
 
-                            if !result.text.is_empty() {
+                            if !result.text.trim().is_empty() {
                                 state = EngineState::Pasting;
                                 let _ = state_tx.send(state);
                                 voicekey_core::audio::play_sound_cue(
@@ -615,6 +630,24 @@ pub fn spawn_actor() -> EngineHandle {
                                             "2000",
                                             "VoiceKey",
                                             &format!("✅ Pasted: \"{}\"", preview),
+                                        ])
+                                        .spawn();
+                                }
+                            } else {
+                                info!("Transcription produced empty text, nothing to paste.");
+                                voicekey_core::audio::play_sound_cue(
+                                    voicekey_core::audio::SoundCue::Error,
+                                );
+                                #[cfg(target_os = "linux")]
+                                {
+                                    let _ = std::process::Command::new("notify-send")
+                                        .args([
+                                            "-a",
+                                            "VoiceKey",
+                                            "-t",
+                                            "3000",
+                                            "VoiceKey",
+                                            "⚠ No speech recognized in audio.",
                                         ])
                                         .spawn();
                                 }

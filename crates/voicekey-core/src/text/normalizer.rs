@@ -11,11 +11,24 @@ static EXCESS_NEWLINES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\n{3,}")
 /// Clean whitespace, strip hallucinated blank characters, and normalize capitalization.
 pub fn normalize_text(text: &str) -> String {
     let trimmed = text.trim();
-    if trimmed.is_empty()
-        || trimmed.eq_ignore_ascii_case("[blank_audio]")
-        || trimmed.eq_ignore_ascii_case("[inaudible]")
-        || trimmed.eq_ignore_ascii_case("[silence]")
-        || trimmed.eq_ignore_ascii_case("[music]")
+    if trimmed.is_empty() {
+        return String::new();
+    }
+
+    let lower = trimmed.to_lowercase();
+    let stripped = lower.replace([' ', '_', '-'], "");
+    if stripped.is_empty()
+        || stripped == "[blankaudio]"
+        || stripped == "(blankaudio)"
+        || stripped == "[inaudible]"
+        || stripped == "(inaudible)"
+        || stripped == "[silence]"
+        || stripped == "(silence)"
+        || stripped == "[music]"
+        || stripped == "(music)"
+        || stripped == "[applause]"
+        || stripped == "[laughter]"
+        || stripped == "[cough]"
     {
         return String::new();
     }
@@ -49,6 +62,9 @@ mod tests {
     fn test_empty_normalize() {
         assert_eq!(normalize_text(""), "");
         assert_eq!(normalize_text("   \n\t  "), "");
+        assert_eq!(normalize_text("[ Silence ]"), "");
+        assert_eq!(normalize_text("[ BLANK_AUDIO ]"), "");
+        assert_eq!(normalize_text("(silence)"), "");
     }
 
     #[test]

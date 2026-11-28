@@ -150,15 +150,15 @@ impl ClipboardManager {
         // 2. Write transcribed text to clipboard
         Self::set_text(text)?;
 
-        // Brief delay (40ms) allows Wayland / X11 compositor to register selection
-        thread::sleep(Duration::from_millis(40));
+        // Brief delay (70ms) allows Wayland / X11 compositor to register selection
+        thread::sleep(Duration::from_millis(70));
 
         // 3. Inject simulated Ctrl+V or Ctrl+Shift+V
         KeyInjector::inject_paste(is_terminal)?;
 
         // 4. If preservation enabled, restore previous clipboard asynchronously
         if let Some(prev) = previous_text {
-            let delay = Duration::from_millis(restore_delay_ms.max(50));
+            let delay = Duration::from_millis(restore_delay_ms.max(400));
             thread::spawn(move || {
                 thread::sleep(delay);
                 let _ = Self::set_text(&prev);

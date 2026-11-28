@@ -65,12 +65,17 @@ fn main() {
             move |app, _argv, _cwd| {
                 info!("Second instance detected! Focusing application and triggering toggle.");
                 let engine = engine_for_single_instance.clone();
+                let cur = *engine.subscribe_state().borrow();
+                if let Some(win) = app.get_webview_window("overlay") {
+                    if cur == crate::state::EngineState::Idle {
+                        crate::commands::show_overlay_window(&win);
+                    } else {
+                        let _ = win.hide();
+                    }
+                }
                 tauri::async_runtime::spawn(async move {
                     engine.toggle().await;
                 });
-                if let Some(win) = app.get_webview_window("overlay") {
-                    crate::commands::show_overlay_window(&win);
-                }
             },
         ))
         .plugin(tauri_plugin_autostart::init(
@@ -94,28 +99,25 @@ fn main() {
                     let _ = app_handle_for_state_watcher.emit("engine-state-changed", format!("{cur_state:?}").to_lowercase());
                     if let Some(win) = app_handle_for_state_watcher.get_webview_window("overlay") {
                         match cur_state {
-                            crate::state::EngineState::Recording
-                            | crate::state::EngineState::Transcribing
-                            | crate::state::EngineState::Pasting => {
+                            crate::state::EngineState::Recording => {
                                 crate::commands::show_overlay_window(&win);
                             }
-                            crate::state::EngineState::Idle => {
-                                tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
-                                if *state_rx.borrow() == crate::state::EngineState::Idle {
-                                    if let Ok(pos) = win.outer_position() {
-                                        if let Ok(scale) = win.scale_factor() {
-                                            let logical_x = pos.x as f64 / scale;
-                                            let logical_y = pos.y as f64 / scale;
-                                            if logical_x > 0.0 && logical_y > 0.0 {
-                                                let mut settings = crate::settings::load_settings();
-                                                settings.overlay_x = Some(logical_x);
-                                                settings.overlay_y = Some(logical_y);
-                                                let _ = crate::settings::save_settings(&settings);
-                                            }
+                            crate::state::EngineState::Transcribing
+                            | crate::state::EngineState::Pasting
+                            | crate::state::EngineState::Idle => {
+                                if let Ok(pos) = win.outer_position() {
+                                    if let Ok(scale) = win.scale_factor() {
+                                        let logical_x = pos.x as f64 / scale;
+                                        let logical_y = pos.y as f64 / scale;
+                                        if logical_x > 0.0 && logical_y > 0.0 {
+                                            let mut settings = crate::settings::load_settings();
+                                            settings.overlay_x = Some(logical_x);
+                                            settings.overlay_y = Some(logical_y);
+                                            let _ = crate::settings::save_settings(&settings);
                                         }
                                     }
-                                    let _ = win.hide();
                                 }
+                                let _ = win.hide();
                             }
                         }
                     }
@@ -149,9 +151,14 @@ fn main() {
                 let app = app_handle_for_ipc.clone();
                 match cmd {
                     IpcCommand::Toggle => {
+                        let cur_state = *engine_ipc.subscribe_state().borrow();
                         tauri::async_runtime::spawn(async move {
                             if let Some(win) = app.get_webview_window("overlay") {
-                                crate::commands::show_overlay_window(&win);
+                                if cur_state == crate::state::EngineState::Idle {
+                                    crate::commands::show_overlay_window(&win);
+                                } else {
+                                    let _ = win.hide();
+                                }
                             }
                             engine.toggle().await;
                         });
@@ -167,13 +174,21 @@ fn main() {
                         IpcResponse::Ok
                     }
                     IpcCommand::Stop => {
+                        let app_handle = app.clone();
                         tauri::async_runtime::spawn(async move {
+                            if let Some(win) = app_handle.get_webview_window("overlay") {
+                                let _ = win.hide();
+                            }
                             engine.stop().await;
                         });
                         IpcResponse::Ok
                     }
                     IpcCommand::Cancel => {
+                        let app_handle = app.clone();
                         tauri::async_runtime::spawn(async move {
+                            if let Some(win) = app_handle.get_webview_window("overlay") {
+                                let _ = win.hide();
+                            }
                             engine.cancel().await;
                         });
                         IpcResponse::Ok
