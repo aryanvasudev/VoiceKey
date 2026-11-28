@@ -187,6 +187,7 @@ class SettingsActivity : AppCompatActivity() {
         statusText: TextView
     ) {
         val isDownloaded = modelManager.isModelDownloaded(preset)
+        android.util.Log.i("VoiceKeySettings", "handleModelAction preset=${preset.id}, isDownloaded=$isDownloaded")
         if (isDownloaded) {
             // Activate model
             preferences.selectedModelId = preset.id
@@ -202,6 +203,7 @@ class SettingsActivity : AppCompatActivity() {
             statusText.setTextColor(Color.parseColor("#818CF8"))
 
             lifecycleScope.launch {
+                android.util.Log.i("VoiceKeySettings", "Starting download for ${preset.id} from ${preset.url}")
                 val result = modelManager.downloadModel(preset) { downloadedBytes, totalBytes, pct ->
                     runOnUiThread {
                         progressBar.progress = pct.toInt()
@@ -210,11 +212,13 @@ class SettingsActivity : AppCompatActivity() {
                 }
 
                 if (result.isSuccess) {
+                    android.util.Log.i("VoiceKeySettings", "Download succeeded: ${preset.id}")
                     preferences.selectedModelId = preset.id
                     preferences.selectedModelPath = result.getOrNull()?.absolutePath
                     Toast.makeText(this@SettingsActivity, "Download complete & verified!", Toast.LENGTH_SHORT).show()
                 } else {
                     val err = result.exceptionOrNull()?.message ?: "Unknown error"
+                    android.util.Log.e("VoiceKeySettings", "Download failed: $err", result.exceptionOrNull())
                     Toast.makeText(this@SettingsActivity, "Download failed: $err", Toast.LENGTH_LONG).show()
                 }
                 refreshModelStatuses()

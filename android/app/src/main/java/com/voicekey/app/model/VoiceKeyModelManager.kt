@@ -40,8 +40,8 @@ class VoiceKeyModelManager(private val context: Context) {
                 name = "Whisper Tiny (English)",
                 filename = "ggml-tiny.en.bin",
                 url = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en.bin",
-                expectedSha256 = "bd577a113a864445d4c299885e83797195274dbed8d2426916ac333e6c0a0636",
-                sizeBytes = 77_691_728L,
+                expectedSha256 = "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f",
+                sizeBytes = 77_704_715L,
                 description = "Fastest on-device inference (~50ms) with minimal battery & memory usage."
             ),
             ModelPreset(
@@ -49,8 +49,8 @@ class VoiceKeyModelManager(private val context: Context) {
                 name = "Whisper Base (English)",
                 filename = "ggml-base.en.bin",
                 url = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin",
-                expectedSha256 = "465707469f7c0208fc1e1bd187bb6144eb5a9bf87d7f22bde5774022f641dcdd",
-                sizeBytes = 147_951_408L,
+                expectedSha256 = "a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002",
+                sizeBytes = 147_964_211L,
                 description = "Recommended balanced model (~120ms) with high accuracy for daily dictation."
             ),
             ModelPreset(
@@ -58,8 +58,8 @@ class VoiceKeyModelManager(private val context: Context) {
                 name = "Whisper Small (English)",
                 filename = "ggml-small.en.bin",
                 url = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en.bin",
-                expectedSha256 = "55356645c2b361a969dfd0ef2c5a50d530abb21a16f4cad4736f9bcb800cc441",
-                sizeBytes = 487_602_688L,
+                expectedSha256 = "c6138d6d58ecc8322097e0f987c32f1be8bb0a18532a3f88f734d1bbf9c41e5d",
+                sizeBytes = 487_614_201L,
                 description = "Highest accuracy for complex programming syntax and domain jargon."
             )
         )

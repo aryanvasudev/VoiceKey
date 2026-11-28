@@ -62,9 +62,9 @@ pub fn get_available_presets() -> Vec<ModelPreset> {
             filename: "ggml-tiny.en.bin".into(),
             url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en.bin"
                 .into(),
-            expected_sha256: "bd577a113a864445d4c299885e83797195274dbed8d2426916ac333e6c0a0636"
+            expected_sha256: "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f"
                 .into(),
-            size_bytes: 77_691_728,
+            size_bytes: 77_704_715,
             description: "Fastest inference (~50ms) with minimal memory footprint (< 100MB)".into(),
         },
         ModelPreset {
@@ -73,9 +73,9 @@ pub fn get_available_presets() -> Vec<ModelPreset> {
             filename: "ggml-base.en.bin".into(),
             url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin"
                 .into(),
-            expected_sha256: "465707469f7c0208fc1e1bd187bb6144eb5a9bf87d7f22bde5774022f641dcdd"
+            expected_sha256: "a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002"
                 .into(),
-            size_bytes: 147_951_408,
+            size_bytes: 147_964_211,
             description: "Default balanced model (~120ms) with high accuracy for daily dictation"
                 .into(),
         },
@@ -85,9 +85,9 @@ pub fn get_available_presets() -> Vec<ModelPreset> {
             filename: "ggml-small.en.bin".into(),
             url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en.bin"
                 .into(),
-            expected_sha256: "55356645c2b361a969dfd0ef2c5a50d530abb21a16f4cad4736f9bcb800cc441"
+            expected_sha256: "c6138d6d58ecc8322097e0f987c32f1be8bb0a18532a3f88f734d1bbf9c41e5d"
                 .into(),
-            size_bytes: 487_602_688,
+            size_bytes: 487_614_201,
             description:
                 "Highest accuracy (~400ms) for complex coding terms and specialized jargon".into(),
         },

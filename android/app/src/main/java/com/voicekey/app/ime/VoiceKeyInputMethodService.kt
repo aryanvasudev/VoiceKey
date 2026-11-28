@@ -76,7 +76,8 @@ class VoiceKeyInputMethodService : InputMethodService() {
     }
 
     override fun onCreateInputView(): View {
-        val view = layoutInflater.inflate(R.layout.voicekey_keyboard_view, null)
+        val themedContext = android.view.ContextThemeWrapper(this, R.style.Theme_VoiceKey)
+        val view = android.view.LayoutInflater.from(themedContext).inflate(R.layout.voicekey_keyboard_view, null)
         rootView = view
 
         statusTextView = view.findViewById(R.id.status_text)
@@ -90,6 +91,15 @@ class VoiceKeyInputMethodService : InputMethodService() {
 
         setupListeners()
         return view
+    }
+
+    override fun onEvaluateInputViewShown(): Boolean {
+        super.onEvaluateInputViewShown()
+        return true
+    }
+
+    override fun onEvaluateFullscreenMode(): Boolean {
+        return false
     }
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {

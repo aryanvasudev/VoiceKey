@@ -37,15 +37,15 @@ class VoiceKeyModelManagerTest {
 
         val tiny = presets.first { it.id == "tiny.en" }
         assertEquals("ggml-tiny.en.bin", tiny.filename)
-        assertEquals("bd577a113a864445d4c299885e83797195274dbed8d2426916ac333e6c0a0636", tiny.expectedSha256)
+        assertEquals("921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f", tiny.expectedSha256)
         assertTrue(tiny.sizeBytes > 70_000_000L)
 
         val base = presets.first { it.id == "base.en" }
         assertEquals("ggml-base.en.bin", base.filename)
-        assertEquals("465707469f7c0208fc1e1bd187bb6144eb5a9bf87d7f22bde5774022f641dcdd", base.expectedSha256)
+        assertEquals("a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002", base.expectedSha256)
 
         val small = presets.first { it.id == "small.en" }
         assertEquals("ggml-small.en.bin", small.filename)
-        assertEquals("55356645c2b361a969dfd0ef2c5a50d530abb21a16f4cad4736f9bcb800cc441", small.expectedSha256)
+        assertEquals("c6138d6d58ecc8322097e0f987c32f1be8bb0a18532a3f88f734d1bbf9c41e5d", small.expectedSha256)
     }
 }
