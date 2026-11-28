@@ -31,7 +31,10 @@ pub async fn get_engine_status(engine: State<'_, EngineHandle>) -> Result<Engine
 }
 
 #[tauri::command]
-pub async fn toggle_dictation(app: AppHandle, engine: State<'_, EngineHandle>) -> Result<(), String> {
+pub async fn toggle_dictation(
+    app: AppHandle,
+    engine: State<'_, EngineHandle>,
+) -> Result<(), String> {
     let cur = *engine.subscribe_state().borrow();
     if cur == crate::state::EngineState::Recording {
         if let Some(win) = app.get_webview_window("overlay") {
@@ -43,7 +46,10 @@ pub async fn toggle_dictation(app: AppHandle, engine: State<'_, EngineHandle>) -
 }
 
 #[tauri::command]
-pub async fn cancel_dictation(app: AppHandle, engine: State<'_, EngineHandle>) -> Result<(), String> {
+pub async fn cancel_dictation(
+    app: AppHandle,
+    engine: State<'_, EngineHandle>,
+) -> Result<(), String> {
     if let Some(win) = app.get_webview_window("overlay") {
         let _ = win.hide();
     }

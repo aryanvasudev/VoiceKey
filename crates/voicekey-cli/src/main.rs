@@ -21,7 +21,7 @@ use voicekey_core::vad::EnergyVad;
 #[command(
     name = "voicekey-cli",
     about = "VoiceKey headless verification CLI and cross-platform audio engine tool",
-    version = "0.2.0"
+    version = env!("CARGO_PKG_VERSION")
 )]
 struct Cli {
     #[command(subcommand)]

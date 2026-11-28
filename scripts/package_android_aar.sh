@@ -20,12 +20,28 @@ echo "=========================================================="
 mkdir -p "${OUTPUT_DIR}"
 mkdir -p "${PROJECT_ROOT}/target"
 
+# Ensure JAVA_HOME points to a compatible JDK (JDK 17)
+if [[ -z "${JAVA_HOME:-}" || "${JAVA_HOME}" == *"jbr"* ]]; then
+    if [[ -d "/home/aryan/.local/opt/jdk-17.0.21.1+2" ]]; then
+        export JAVA_HOME="/home/aryan/.local/opt/jdk-17.0.21.1+2"
+        export PATH="${JAVA_HOME}/bin:${PATH}"
+    fi
+fi
+
+if [[ -z "${ANDROID_HOME:-}" && -d "/home/aryan/Android/Sdk" ]]; then
+    export ANDROID_HOME="/home/aryan/Android/Sdk"
+fi
+
 # Check if Gradle wrapper exists and can build the AAR directly
 if [[ -f "${PROJECT_ROOT}/android/gradlew" ]]; then
     echo "==> Building AAR via Gradle wrapper..."
     (cd "${PROJECT_ROOT}/android" && ./gradlew :voicekey-core:assembleRelease)
     if [[ -f "${OUTPUT_DIR}/voicekey-core-release.aar" ]]; then
         cp "${OUTPUT_DIR}/voicekey-core-release.aar" "${TARGET_AAR}"
+        echo "==> AAR built successfully via Gradle: ${TARGET_AAR}"
+        exit 0
+    elif [[ -f "${OUTPUT_DIR}/voicekey-core.aar" ]]; then
+        cp "${OUTPUT_DIR}/voicekey-core.aar" "${TARGET_AAR}"
         echo "==> AAR built successfully via Gradle: ${TARGET_AAR}"
         exit 0
     fi

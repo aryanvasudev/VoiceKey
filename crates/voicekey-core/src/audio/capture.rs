@@ -89,7 +89,9 @@ pub fn resolve_input_device(host: &Host, device_name: Option<&str>) -> Result<De
             for d in &devs {
                 let name = get_device_name(d);
                 let lower = name.to_lowercase();
-                if (lower.contains("default") || lower.contains("pulse")) && !is_dummy_or_null_device(&name) {
+                if (lower.contains("default") || lower.contains("pulse"))
+                    && !is_dummy_or_null_device(&name)
+                {
                     tracing::info!("Using default ALSA / Pulse input: {}", name);
                     return Ok(d.clone());
                 }
@@ -125,7 +127,7 @@ impl AudioCaptureManager {
     /// List all available audio input devices (excluding dummy/null devices).
     pub fn list_input_devices(&self) -> Result<Vec<AudioDeviceInfo>, CoreError> {
         let default_device = resolve_input_device(&self.host, None).ok();
-        let default_name = default_device.as_ref().map(|d| get_device_name(d));
+        let default_name = default_device.as_ref().map(get_device_name);
 
         let devices = self
             .host
