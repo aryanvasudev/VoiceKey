@@ -75,8 +75,8 @@ jobs:
           echo "LIBCLANG_PATH=$env:LLVM_PATH\bin" >> $env:GITHUB_ENV
           echo "$env:LLVM_PATH\bin" >> $env:GITHUB_PATH
 
-          # Strip MinGW and Strawberry Perl from PATH to prevent GNU headers leakage in bindgen
-          $filteredPath = ($env:PATH -split ';' | Where-Object { $_ -notmatch 'mingw|strawberry' }) -join ';'
+          # Strip MinGW, Strawberry Perl, and Git/usr/bin from PATH to prevent GNU headers/tools leakage
+          $filteredPath = ($env:PATH -split ';' | Where-Object { $_ -notmatch 'mingw|strawberry|git\\usr\\bin' }) -join ';'
           echo "PATH=$filteredPath" >> $env:GITHUB_ENV
 
           # Forward MSVC/Windows SDK include directories to bindgen via BINDGEN_EXTRA_CLANG_ARGS
@@ -90,10 +90,8 @@ jobs:
         run: cargo build --release -p voicekey-cli
 
       - name: Build Desktop Application Bundles
-        shell: bash
-        run: |
-          cd crates/voicekey-desktop
-          cargo tauri build
+        working-directory: crates/voicekey-desktop
+        run: cargo tauri build
 
       - name: Stage Linux Release Artifacts
         if: runner.os == 'Linux'

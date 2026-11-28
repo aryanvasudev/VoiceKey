@@ -306,7 +306,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Typing & Audio Preferences"
+                android:text="Typing &amp; Audio Preferences"
                 android:textColor="#818CF8"
                 android:textSize="14sp"
                 android:textStyle="bold"
@@ -337,7 +337,7 @@
                 android:id="@+id/switch_auto_normalize"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Normalize Whitespace & Capitalization"
+                android:text="Normalize Whitespace &amp; Capitalization"
                 android:textColor="#FFFFFF"
                 android:textSize="14sp"
                 android:layout_marginBottom="24dp" />

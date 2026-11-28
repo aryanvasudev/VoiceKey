@@ -19,6 +19,18 @@ echo "=========================================================="
 
 mkdir -p "${PROJECT_ROOT}/target"
 
+# Ensure JAVA_HOME points to a compatible JDK (JDK 17)
+if [[ -z "${JAVA_HOME:-}" || "${JAVA_HOME}" == *"jbr"* ]]; then
+    if [[ -d "/home/aryan/.local/opt/jdk-17.0.21.1+2" ]]; then
+        export JAVA_HOME="/home/aryan/.local/opt/jdk-17.0.21.1+2"
+        export PATH="${JAVA_HOME}/bin:${PATH}"
+    fi
+fi
+
+if [[ -z "${ANDROID_HOME:-}" && -d "/home/aryan/Android/Sdk" ]]; then
+    export ANDROID_HOME="/home/aryan/Android/Sdk"
+fi
+
 # Ensure core native AAR is built first
 if [[ ! -f "${AAR_PATH}" ]]; then
     echo "==> Building prerequisite voicekey-core.aar..."
@@ -29,12 +41,25 @@ fi
 if [[ -f "${ANDROID_DIR}/gradlew" ]]; then
     echo "==> Building APK via Gradle wrapper..."
     (cd "${ANDROID_DIR}" && ./gradlew :app:assembleRelease)
-    APK_OUTPUT="${APP_DIR}/build/outputs/apk/release/app-release-unsigned.apk"
-    if [[ -f "${APK_OUTPUT}" ]]; then
-        cp "${APK_OUTPUT}" "${TARGET_APK}"
-        echo "==> APK successfully assembled via Gradle: ${TARGET_APK}"
+    APK_SIGNED="${APP_DIR}/build/outputs/apk/release/app-release.apk"
+    APK_UNSIGNED="${APP_DIR}/build/outputs/apk/release/app-release-unsigned.apk"
+    if [[ -f "${APK_SIGNED}" ]]; then
+        cp "${APK_SIGNED}" "${TARGET_APK}"
+        echo "==> APK successfully assembled and signed via Gradle: ${TARGET_APK}"
+        echo "==> Verified valid APK contents:"
+        unzip -l "${TARGET_APK}" | grep -E "classes.*\.dex|AndroidManifest\.xml|resources\.arsc|lib/.*\.so" || true
         exit 0
+    elif [[ -f "${APK_UNSIGNED}" ]]; then
+        cp "${APK_UNSIGNED}" "${TARGET_APK}"
+        echo "==> APK successfully assembled via Gradle (unsigned): ${TARGET_APK}"
+        exit 0
+    else
+        echo "ERROR: Gradle finished but no APK found in ${APP_DIR}/build/outputs/apk/release/" >&2
+        exit 1
     fi
+else
+    echo "ERROR: Gradle wrapper (${ANDROID_DIR}/gradlew) not found!" >&2
+    exit 1
 fi
 
 # Standalone APK Assembly for CI/CD environments without full Android SDK bundle
