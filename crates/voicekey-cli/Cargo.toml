@@ -1,6 +1,6 @@
 [package]
 name = "voicekey-cli"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 description = "Standalone headless verification CLI for VoiceKey cross-platform engine"
 authors = ["Aryan"]

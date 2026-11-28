@@ -1,6 +1,6 @@
 [package]
 name = "voicekey-desktop"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 description = "Tauri v2 Desktop Shell and System Tray for VoiceKey"
 authors = ["Aryan"]
