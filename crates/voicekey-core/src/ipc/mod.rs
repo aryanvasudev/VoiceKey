@@ -1,12 +1,13 @@
 //! Cross-platform Unix Domain Socket and Windows Named Pipe IPC for instant hotkey triggers.
 
+#[cfg(unix)]
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use std::time::Duration;
 
 use crate::error::CoreError;
@@ -123,23 +124,42 @@ pub fn send_ipc_command_to<P: AsRef<Path>>(
 
     #[cfg(windows)]
     {
+        use windows_sys::Win32::Foundation::ERROR_PIPE_BUSY;
         use windows_sys::Win32::System::Pipes::WaitNamedPipeW;
 
         let pipe_name = windows_pipe_name(socket_path);
         let wide_name = to_wide_null(&pipe_name);
-        let wait_ok = unsafe { WaitNamedPipeW(wide_name.as_ptr(), 2000) };
-        if wait_ok == 0 {
-            return Err(CoreError::Ipc(format!(
-                "VoiceKey IPC named pipe {} is unavailable. Is the daemon running?",
-                pipe_name
-            )));
-        }
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
 
-        let mut file = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&pipe_name)
-            .map_err(|e| CoreError::Ipc(format!("Failed to open IPC pipe {pipe_name}: {e}")))?;
+        let mut file = loop {
+            match std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&pipe_name)
+            {
+                Ok(file) => break file,
+                Err(err) if err.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) => {
+                    let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+                    if remaining.is_zero() {
+                        return Err(CoreError::Ipc(format!(
+                            "VoiceKey IPC named pipe {} timed out waiting for an available instance.",
+                            pipe_name
+                        )));
+                    }
+                    let wait_ms = remaining.as_millis().clamp(1, 2000) as u32;
+                    let wait_ok = unsafe { WaitNamedPipeW(wide_name.as_ptr(), wait_ms) };
+                    if wait_ok == 0 {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                }
+                Err(err) => {
+                    return Err(CoreError::Ipc(format!(
+                        "VoiceKey IPC named pipe {} is unavailable. Is the daemon running? ({err})",
+                        pipe_name
+                    )));
+                }
+            }
+        };
 
         let req_json = serde_json::to_string(&cmd)
             .map_err(|e| CoreError::Ipc(format!("Serialization error: {e}")))?;
@@ -277,25 +297,18 @@ impl IpcServer {
             let pipe_name = windows_pipe_name(&socket_path);
             let wide_name = to_wide_null(&pipe_name);
 
-            let create_instance = |wide: &[u16]| -> HANDLE {
-                unsafe {
-                    CreateNamedPipeW(
-                        wide.as_ptr(),
-                        PIPE_ACCESS_DUPLEX,
-                        PIPE_TYPE_BYTE
-                            | PIPE_READMODE_BYTE
-                            | PIPE_WAIT
-                            | PIPE_REJECT_REMOTE_CLIENTS,
-                        PIPE_UNLIMITED_INSTANCES,
-                        65536,
-                        65536,
-                        0,
-                        std::ptr::null(),
-                    )
-                }
+            let first_handle = unsafe {
+                CreateNamedPipeW(
+                    wide_name.as_ptr(),
+                    PIPE_ACCESS_DUPLEX,
+                    PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+                    PIPE_UNLIMITED_INSTANCES,
+                    65536,
+                    65536,
+                    0,
+                    std::ptr::null(),
+                )
             };
-
-            let first_handle = create_instance(&wide_name);
             if first_handle == INVALID_HANDLE_VALUE {
                 return Err(CoreError::Ipc(format!(
                     "Failed to create Windows named pipe {}",
@@ -305,56 +318,63 @@ impl IpcServer {
 
             let is_running_clone = Arc::clone(&is_running);
             let handler = Arc::new(handler);
-            let mut next_handle = Some(RawPipeHandle(first_handle));
+            let pipe_handle = RawPipeHandle(first_handle);
 
-            thread::spawn(move || loop {
-                if !is_running_clone.load(Ordering::Relaxed) {
-                    if let Some(h) = next_handle.take() {
-                        unsafe { CloseHandle(h.0) };
-                    }
-                    break;
-                }
+            thread::spawn(move || {
+                // Move the Send wrapper intact rather than letting disjoint capture take the raw pointer.
+                let RawPipeHandle(handle) = pipe_handle;
 
-                let RawPipeHandle(handle) = match next_handle.take() {
-                    Some(h) => h,
-                    None => {
-                        let h = create_instance(&wide_name);
-                        if h == INVALID_HANDLE_VALUE {
-                            thread::sleep(std::time::Duration::from_millis(50));
-                            continue;
-                        }
-                        RawPipeHandle(h)
-                    }
-                };
-
-                let connected = unsafe { ConnectNamedPipe(handle, std::ptr::null_mut()) };
-                let ok = connected != 0 || unsafe { GetLastError() } == ERROR_PIPE_CONNECTED;
-                if !ok || !is_running_clone.load(Ordering::Relaxed) {
-                    unsafe { CloseHandle(handle) };
+                loop {
                     if !is_running_clone.load(Ordering::Relaxed) {
                         break;
                     }
-                    continue;
-                }
 
-                let mut pipe_file = unsafe { std::fs::File::from_raw_handle(handle as _) };
-                let mut reader = BufReader::new((&pipe_file).take(MAX_IPC_LINE_BYTES));
-                let mut line = String::new();
-                if reader.read_line(&mut line).is_ok() && !line.trim().is_empty() {
-                    let resp = match serde_json::from_str::<IpcCommand>(line.trim()) {
-                        Ok(cmd) => handler(cmd),
-                        Err(e) => IpcResponse::Error(format!("Malformed command: {e}")),
-                    };
-                    if let Ok(resp_json) = serde_json::to_string(&resp) {
-                        let _ = writeln!(pipe_file, "{resp_json}");
-                        let _ = pipe_file.flush();
+                    let connected = unsafe { ConnectNamedPipe(handle, std::ptr::null_mut()) };
+                    let ok = connected != 0 || unsafe { GetLastError() } == ERROR_PIPE_CONNECTED;
+                    if !is_running_clone.load(Ordering::Relaxed) {
+                        if ok {
+                            unsafe {
+                                DisconnectNamedPipe(handle);
+                            }
+                        }
+                        break;
+                    }
+                    if !ok {
+                        unsafe {
+                            DisconnectNamedPipe(handle);
+                        }
+                        thread::sleep(Duration::from_millis(10));
+                        continue;
+                    }
+
+                    {
+                        // Borrow handle via ManuallyDrop so CloseHandle is deferred until server shutdown.
+                        let pipe_file = std::mem::ManuallyDrop::new(unsafe {
+                            std::fs::File::from_raw_handle(handle as _)
+                        });
+                        let mut reader = BufReader::new((&*pipe_file).take(MAX_IPC_LINE_BYTES));
+                        let mut line = String::new();
+                        if reader.read_line(&mut line).is_ok() && !line.trim().is_empty() {
+                            let resp = match serde_json::from_str::<IpcCommand>(line.trim()) {
+                                Ok(cmd) => handler(cmd),
+                                Err(e) => IpcResponse::Error(format!("Malformed command: {e}")),
+                            };
+                            if let Ok(resp_json) = serde_json::to_string(&resp) {
+                                let _ = writeln!(&*pipe_file, "{resp_json}");
+                                let _ = (&*pipe_file).flush();
+                            }
+                        }
+                    }
+
+                    unsafe {
+                        FlushFileBuffers(handle);
+                        DisconnectNamedPipe(handle);
                     }
                 }
+
                 unsafe {
-                    FlushFileBuffers(handle);
-                    DisconnectNamedPipe(handle);
+                    CloseHandle(handle);
                 }
-                drop(pipe_file);
             });
         }
 
