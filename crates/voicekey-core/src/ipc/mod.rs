@@ -293,6 +293,11 @@ impl IpcServer {
 
             struct RawPipeHandle(HANDLE);
             unsafe impl Send for RawPipeHandle {}
+            impl RawPipeHandle {
+                fn into_raw(self) -> HANDLE {
+                    self.0
+                }
+            }
 
             let pipe_name = windows_pipe_name(&socket_path);
             let wide_name = to_wide_null(&pipe_name);
@@ -321,8 +326,7 @@ impl IpcServer {
             let pipe_handle = RawPipeHandle(first_handle);
 
             thread::spawn(move || {
-                // Move the Send wrapper intact rather than letting disjoint capture take the raw pointer.
-                let RawPipeHandle(handle) = pipe_handle;
+                let handle = pipe_handle.into_raw();
 
                 loop {
                     if !is_running_clone.load(Ordering::Relaxed) {
