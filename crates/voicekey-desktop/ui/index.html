@@ -625,6 +625,11 @@
             <p id="recommendation-text">Checking CPU capabilities...</p>
           </div>
 
+          <div id="no-model-warning" class="setting-card" style="border-left: 4px solid #f59e0b; display: none; background: rgba(245, 158, 11, 0.1);">
+            <h3 style="color: #f59e0b; margin: 0 0 6px 0; font-size: 14px;">⚠ Action Required: No Whisper Model Installed</h3>
+            <p style="margin: 0; font-size: 13px; color: #d1d5db;">VoiceKey transcribes audio entirely offline using local GGML models. Please click <strong>Download</strong> on one of the models below before starting voice dictation.</p>
+          </div>
+
           <div id="models-list">
             <!-- Dynamically populated model cards -->
           </div>
@@ -1159,6 +1164,12 @@
         const models = await invoke("get_models_info");
         const listContainer = document.getElementById("models-list");
         listContainer.innerHTML = "";
+
+        const anyInstalled = models && models.some(m => m.is_downloaded);
+        const warningBanner = document.getElementById("no-model-warning");
+        if (warningBanner) {
+          warningBanner.style.display = anyInstalled ? "none" : "block";
+        }
 
         if (models) {
           models.forEach(m => {

@@ -235,6 +235,30 @@ fn notify_desktop(timeout_ms: &str, body: String) {
     });
 }
 
+#[cfg(target_os = "windows")]
+fn notify_desktop(_timeout_ms: &str, body: String) {
+    std::thread::spawn(move || {
+        let escaped = body.replace('\'', "''");
+        let script = format!(
+            "[void][reflection.assembly]::loadwithpartialname('System.Windows.Forms'); \
+             $notify = new-object system.windows.forms.notifyicon; \
+             $notify.icon = [system.drawing.systemicons]::information; \
+             $notify.visible = $true; \
+             $notify.showballoontip(3500, 'VoiceKey', '{escaped}', [system.windows.forms.tooltipicon]::info); \
+             start-sleep -seconds 4; \
+             $notify.dispose()"
+        );
+        let _ = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    });
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+fn notify_desktop(_timeout_ms: &str, _body: String) {}
+
 /// Spawn the Tokio actor state machine task using persisted desktop settings.
 pub fn spawn_actor() -> EngineHandle {
     spawn_actor_with_settings(crate::settings::load_settings())
@@ -501,7 +525,7 @@ pub fn spawn_actor_with_settings(
                                 voicekey_core::audio::play_sound_cue(
                                     voicekey_core::audio::SoundCue::Error,
                                 );
-                                #[cfg(target_os = "linux")]
+                                #[cfg(any(target_os = "linux", target_os = "windows"))]
                                 {
                                     if rms < 0.0001 {
                                         notify_desktop(
@@ -525,6 +549,13 @@ pub fn spawn_actor_with_settings(
                                 Some(eng) => eng,
                                 None => {
                                     warn!("Whisper model '{}' unavailable on disk.", model_name);
+                                    voicekey_core::audio::play_sound_cue(
+                                        voicekey_core::audio::SoundCue::Error,
+                                    );
+                                    notify_desktop(
+                                        "4000",
+                                        format!("⚠ Whisper model '{model_name}' not found. Open Settings -> Models to download it."),
+                                    );
                                     state = EngineState::Idle;
                                     let _ = state_tx.send(state);
                                     continue;
@@ -622,7 +653,7 @@ pub fn spawn_actor_with_settings(
                                 .await;
                                 info!("Auto-paste dispatch result: {:?}", paste_res);
 
-                                #[cfg(target_os = "linux")]
+                                #[cfg(any(target_os = "linux", target_os = "windows"))]
                                 {
                                     let preview = if text_to_paste.chars().count() <= 50 {
                                         text_to_paste.clone()
@@ -638,7 +669,7 @@ pub fn spawn_actor_with_settings(
                                 voicekey_core::audio::play_sound_cue(
                                     voicekey_core::audio::SoundCue::Error,
                                 );
-                                #[cfg(target_os = "linux")]
+                                #[cfg(any(target_os = "linux", target_os = "windows"))]
                                 {
                                     notify_desktop(
                                         "3000",

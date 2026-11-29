@@ -88,6 +88,7 @@ fn main() {
 
                     match event.state() {
                         tauri_plugin_global_shortcut::ShortcutState::Pressed => {
+                            voicekey_core::KeyInjector::remember_active_window();
                             let cur_state = *engine.subscribe_state().borrow();
                             if is_hold_to_talk {
                                 if cur_state == crate::state::EngineState::Idle {

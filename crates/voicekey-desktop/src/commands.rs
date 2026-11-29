@@ -262,11 +262,34 @@ pub fn show_overlay_window(win: &tauri::WebviewWindow) {
     // 1. Pre-configure position prior to show
     let _ = win.set_position(pos);
 
-    // 2. Map window and assert always-on-top
-    let _ = win.show();
-    let _ = win.set_always_on_top(true);
+    // 2. Map window and assert always-on-top without stealing focus
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetWindowLongPtrW, SetWindowLongPtrW, ShowWindow, GWL_EXSTYLE, SW_SHOWNOACTIVATE,
+            WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        };
+        if let Ok(hwnd) = win.hwnd() {
+            unsafe {
+                let ex = GetWindowLongPtrW(hwnd.0 as _, GWL_EXSTYLE);
+                SetWindowLongPtrW(
+                    hwnd.0 as _,
+                    GWL_EXSTYLE,
+                    ex | (WS_EX_NOACTIVATE as isize) | (WS_EX_TOOLWINDOW as isize),
+                );
+                ShowWindow(hwnd.0 as _, SW_SHOWNOACTIVATE);
+            }
+        } else {
+            let _ = win.show();
+        }
+    }
 
-    // 3. Immediately re-assert position
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = win.show();
+    }
+
+    let _ = win.set_always_on_top(true);
     let _ = win.set_position(pos);
 
     // 4. Debounce check after window manager has completed X11/Wayland MapRequest

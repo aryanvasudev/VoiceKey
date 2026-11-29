@@ -231,6 +231,9 @@ impl ClipboardManager {
             let my_gen = PASTE_GENERATION.load(Ordering::SeqCst);
 
             // Brief delay allows Wayland / X11 / Win32 compositor to register selection
+            #[cfg(target_os = "windows")]
+            thread::sleep(Duration::from_millis(100));
+            #[cfg(not(target_os = "windows"))]
             thread::sleep(Duration::from_millis(70));
 
             // 3. Inject simulated Ctrl+V or Ctrl+Shift+V

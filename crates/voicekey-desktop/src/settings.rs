@@ -71,7 +71,10 @@ impl Default for SettingsPayload {
             hotkey_mode: "toggle".into(),
             hotkey_binding: default_hotkey_binding(),
             clipboard_preserve: true,
-            clipboard_delay_ms: 250,
+            #[cfg(target_os = "windows")]
+            clipboard_delay_ms: 600,
+            #[cfg(not(target_os = "windows"))]
+            clipboard_delay_ms: 300,
             custom_vocabulary: vec![
                 "VoiceKey".into(),
                 "Rust".into(),
@@ -120,7 +123,7 @@ pub fn normalize_settings(settings: &mut SettingsPayload) {
     } else {
         settings.hotkey_binding = settings.hotkey_binding.trim().to_string();
     }
-    settings.clipboard_delay_ms = settings.clipboard_delay_ms.min(10_000);
+    settings.clipboard_delay_ms = settings.clipboard_delay_ms.clamp(100, 10_000);
     settings.silence_timeout_ms = settings.silence_timeout_ms.clamp(200, 10_000);
     if settings.llm_endpoint.trim().is_empty() {
         settings.llm_endpoint = default_llm_endpoint();
@@ -179,7 +182,7 @@ mod tests {
         let deserialized: SettingsPayload = serde_json::from_str(&json).unwrap();
         assert_eq!(deserialized.active_model, original.active_model);
         assert_eq!(deserialized.hotkey_binding, "Ctrl+Shift+Space");
-        assert_eq!(deserialized.clipboard_delay_ms, 250);
+        assert_eq!(deserialized.clipboard_delay_ms, original.clipboard_delay_ms);
         assert!(deserialized.spoken_punctuation);
         assert!(!deserialized.llm_enabled);
         assert_eq!(deserialized.llm_model, "qwen2.5:0.5b");
