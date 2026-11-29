@@ -12,6 +12,8 @@ pub struct SettingsPayload {
     pub active_model: String,
     pub spoken_punctuation: bool,
     pub hotkey_mode: String,
+    #[serde(default = "default_hotkey_binding")]
+    pub hotkey_binding: String,
     pub clipboard_preserve: bool,
     pub clipboard_delay_ms: u64,
     pub custom_vocabulary: Vec<String>,
@@ -40,6 +42,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_hotkey_binding() -> String {
+    "Ctrl+Shift+Space".into()
+}
+
 fn default_silence_timeout() -> u32 {
     800
 }
@@ -63,6 +69,7 @@ impl Default for SettingsPayload {
             active_model: "base.en".into(),
             spoken_punctuation: true,
             hotkey_mode: "toggle".into(),
+            hotkey_binding: default_hotkey_binding(),
             clipboard_preserve: true,
             clipboard_delay_ms: 250,
             custom_vocabulary: vec![
@@ -135,6 +142,7 @@ mod tests {
         let json = serde_json::to_string(&original).unwrap();
         let deserialized: SettingsPayload = serde_json::from_str(&json).unwrap();
         assert_eq!(deserialized.active_model, original.active_model);
+        assert_eq!(deserialized.hotkey_binding, "Ctrl+Shift+Space");
         assert_eq!(deserialized.clipboard_delay_ms, 250);
         assert!(deserialized.spoken_punctuation);
         assert!(!deserialized.llm_enabled);
@@ -143,5 +151,23 @@ mod tests {
         assert!(deserialized.streaming_enabled);
         assert!(!deserialized.auto_commit_silence);
         assert_eq!(deserialized.silence_timeout_ms, 800);
+    }
+
+    #[test]
+    fn test_shortcut_parsing() {
+        use std::str::FromStr;
+        use tauri_plugin_global_shortcut::Shortcut;
+        for s in [
+            "Ctrl+Shift+Space",
+            "ctrl+shift+space",
+            "F9",
+            "f9",
+            "Ctrl+Shift+V",
+            "Alt+Space",
+            "Alt+Z",
+        ] {
+            let parsed = Shortcut::from_str(s);
+            assert!(parsed.is_ok(), "Failed to parse {}: {:?}", s, parsed.err());
+        }
     }
 }

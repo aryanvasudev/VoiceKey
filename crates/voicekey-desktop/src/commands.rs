@@ -141,10 +141,41 @@ pub async fn save_settings_cmd(
         let _ = autolaunch.disable();
     }
 
-    // 3. Persist to disk
+    // 3. Update global shortcuts
+    register_configured_shortcuts(&app, &settings.hotkey_binding);
+
+    // 4. Persist to disk
     persist_settings(&settings)?;
     info!("Saved settings and updated active engine configuration.");
     Ok(())
+}
+
+/// Register the configured global hotkey and resilient conflict-free fallbacks.
+pub fn register_configured_shortcuts(app: &AppHandle, primary_binding: &str) {
+    use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
+    let global_shortcut = app.global_shortcut();
+    let _ = global_shortcut.unregister_all();
+
+    let primary = primary_binding.trim();
+    if let Ok(sc) = primary.parse::<Shortcut>() {
+        match global_shortcut.register(sc) {
+            Ok(_) => info!("Registered primary global shortcut: {primary}"),
+            Err(e) => tracing::warn!("Failed to register primary shortcut '{primary}': {e}"),
+        }
+    } else {
+        tracing::warn!("Could not parse primary shortcut: '{primary}'");
+    }
+
+    // Always register secondary fallback(s) so there is always a guaranteed working shortcut
+    for fallback in ["ctrl+shift+space", "f9"] {
+        if !primary.eq_ignore_ascii_case(fallback) {
+            if let Ok(sc) = fallback.parse::<Shortcut>() {
+                if global_shortcut.register(sc).is_ok() {
+                    info!("Registered fallback global shortcut: {fallback}");
+                }
+            }
+        }
+    }
 }
 
 #[tauri::command]

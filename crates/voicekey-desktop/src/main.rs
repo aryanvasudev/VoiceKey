@@ -40,6 +40,7 @@ fn main() {
     let engine_for_single_instance = engine.clone();
     let engine_for_setup = engine.clone();
     let engine_for_ipc = engine.clone();
+    let engine_for_hotkey = engine.clone();
     let engine_for_state = engine.clone();
 
     tauri::Builder::default()
@@ -82,8 +83,61 @@ fn main() {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec!["--minimized"]),
         ))
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(move |app, _shortcut, event| {
+                    let settings = crate::settings::load_settings();
+                    let is_hold_to_talk = settings.hotkey_mode == "hold_to_talk";
+                    let engine = engine_for_hotkey.clone();
+                    let app_handle = app.clone();
+
+                    match event.state() {
+                        tauri_plugin_global_shortcut::ShortcutState::Pressed => {
+                            let cur_state = *engine.subscribe_state().borrow();
+                            if is_hold_to_talk {
+                                if cur_state == crate::state::EngineState::Idle {
+                                    if let Some(win) = app_handle.get_webview_window("overlay") {
+                                        crate::commands::show_overlay_window(&win);
+                                    }
+                                    tauri::async_runtime::spawn(async move {
+                                        engine.start().await;
+                                    });
+                                }
+                            } else {
+                                if let Some(win) = app_handle.get_webview_window("overlay") {
+                                    if cur_state == crate::state::EngineState::Idle {
+                                        crate::commands::show_overlay_window(&win);
+                                    } else {
+                                        let _ = win.hide();
+                                    }
+                                }
+                                tauri::async_runtime::spawn(async move {
+                                    engine.toggle().await;
+                                });
+                            }
+                        }
+                        tauri_plugin_global_shortcut::ShortcutState::Released => {
+                            if is_hold_to_talk {
+                                let cur_state = *engine.subscribe_state().borrow();
+                                if cur_state == crate::state::EngineState::Recording {
+                                    if let Some(win) = app_handle.get_webview_window("overlay") {
+                                        let _ = win.hide();
+                                    }
+                                    tauri::async_runtime::spawn(async move {
+                                        engine.stop().await;
+                                    });
+                                }
+                            }
+                        }
+                    }
+                })
+                .build(),
+        )
         .setup(move |app| {
             let handle = app.handle();
+
+            let initial_settings = crate::settings::load_settings();
+            crate::commands::register_configured_shortcuts(handle, &initial_settings.hotkey_binding);
 
             if let Some(win) = handle.get_webview_window("overlay") {
                 crate::commands::show_overlay_window(&win);

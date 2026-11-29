@@ -644,6 +644,18 @@
           </div>
 
           <div class="setting-card">
+            <h3>Global Dictation Shortcut</h3>
+            <p>Keyboard combination to trigger dictation anywhere on your system.</p>
+            <select id="hotkey-binding-select">
+              <option value="Ctrl+Shift+Space">Ctrl + Shift + Space (Recommended Default)</option>
+              <option value="Ctrl+Shift+V">Ctrl + Shift + V</option>
+              <option value="F9">F9 (Single Key / Secondary)</option>
+              <option value="Alt+Space">Alt + Space</option>
+              <option value="Alt+Z">Alt + Z</option>
+            </select>
+          </div>
+
+          <div class="setting-card">
             <h3>Hotkey Dictation Mode</h3>
             <p>Choose between single tap toggle or hold-to-talk dictation.</p>
             <select id="hotkey-mode-select">
@@ -818,6 +830,7 @@
       active_model: "base.en",
       spoken_punctuation: true,
       hotkey_mode: "toggle",
+      hotkey_binding: "Ctrl+Shift+Space",
       clipboard_preserve: true,
       clipboard_delay_ms: 250,
       custom_vocabulary: ["VoiceKey", "Rust", "Tauri", "API", "Kubernetes"],
@@ -1070,6 +1083,7 @@
           document.getElementById("check-autostart").checked = settings.launch_at_startup;
           document.getElementById("input-delay-ms").value = settings.clipboard_delay_ms;
           document.getElementById("hotkey-mode-select").value = settings.hotkey_mode;
+          document.getElementById("hotkey-binding-select").value = settings.hotkey_binding || "Ctrl+Shift+Space";
           document.getElementById("check-streaming-enabled").checked = settings.streaming_enabled ?? true;
           document.getElementById("check-vad-auto-commit").checked = !!settings.auto_commit_silence;
           document.getElementById("input-silence-timeout").value = settings.silence_timeout_ms || 800;
@@ -1218,6 +1232,7 @@
     document.getElementById("btn-save-settings").addEventListener("click", async () => {
       currentSettings.audio_device = document.getElementById("audio-device-select").value || null;
       currentSettings.hotkey_mode = document.getElementById("hotkey-mode-select").value;
+      currentSettings.hotkey_binding = document.getElementById("hotkey-binding-select").value;
       currentSettings.spoken_punctuation = document.getElementById("check-spoken-punct").checked;
       currentSettings.clipboard_preserve = document.getElementById("check-clipboard-preserve").checked;
       currentSettings.launch_at_startup = document.getElementById("check-autostart").checked;
