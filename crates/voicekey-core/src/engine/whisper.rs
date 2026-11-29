@@ -118,7 +118,9 @@ impl WhisperEngine {
         audio_16k_mono: &[f32],
         custom_prompt: Option<&str>,
     ) -> Result<TranscriptionResult, CoreError> {
-        if audio_16k_mono.is_empty() {
+        // Clips shorter than 25ms (<400 samples @ 16kHz) carry no intelligible word and can
+        // trigger out-of-bounds reads in whisper.cpp (<200 samples). Return empty cleanly.
+        if audio_16k_mono.len() < 400 {
             return Ok(TranscriptionResult {
                 raw_text: String::new(),
                 text: String::new(),
@@ -126,13 +128,25 @@ impl WhisperEngine {
             });
         }
 
+        // Pad short utterances (25ms..100ms) with trailing silence to >=1600 samples for safety.
+        let padded_buf: Vec<f32>;
+        let audio_slice: &[f32] = if audio_16k_mono.len() < 1600 {
+            let mut buf = Vec::with_capacity(1600);
+            buf.extend_from_slice(audio_16k_mono);
+            buf.resize(1600, 0.0);
+            padded_buf = buf;
+            &padded_buf
+        } else {
+            audio_16k_mono
+        };
+
         let mut state = self
             .context
             .create_state()
             .map_err(|e| CoreError::Whisper(format!("Failed to create Whisper state: {e}")))?;
 
         let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
-        params.set_n_threads(self.config.threads as i32);
+        params.set_n_threads(self.config.threads.clamp(1, 64) as i32);
         params.set_translate(self.config.translate);
         params.set_temperature(self.config.temperature);
         params.set_print_special(false);
@@ -140,19 +154,40 @@ impl WhisperEngine {
         params.set_print_realtime(false);
         params.set_print_timestamps(false);
 
-        if let Some(ref lang) = self.config.language {
-            params.set_language(Some(lang.as_str()));
+        match &self.config.language {
+            Some(lang) if !lang.trim().is_empty() => {
+                if lang.contains('\0') {
+                    return Err(CoreError::Whisper(
+                        "Language code contains invalid NUL byte".into(),
+                    ));
+                }
+                params.set_language(Some(lang.as_str()));
+            }
+            _ => params.set_language(None),
         }
 
         if let Some(prompt) = custom_prompt {
-            params.set_initial_prompt(prompt);
+            let trimmed = prompt.trim();
+            if !trimmed.is_empty() {
+                if trimmed.contains('\0') {
+                    return Err(CoreError::Whisper(
+                        "Initial prompt contains invalid NUL byte".into(),
+                    ));
+                }
+                params.set_initial_prompt(trimmed);
+            }
         }
 
         state
-            .full(params, audio_16k_mono)
+            .full(params, audio_slice)
             .map_err(|e| CoreError::Whisper(format!("Whisper inference error: {e}")))?;
 
         let n_segments = state.full_n_segments();
+        if n_segments < 0 {
+            return Err(CoreError::Whisper(format!(
+                "Whisper returned invalid segment count: {n_segments}"
+            )));
+        }
         let mut segments = Vec::with_capacity(n_segments as usize);
         let mut raw_text_parts = Vec::with_capacity(n_segments as usize);
 
@@ -181,7 +216,13 @@ impl WhisperEngine {
 
         let mut raw_text = String::new();
         for part in &raw_text_parts {
-            if raw_text.is_empty() || raw_text.ends_with(' ') {
+            let starts_with_punct = part.chars().next().is_some_and(|c| {
+                matches!(
+                    c,
+                    '.' | ',' | '!' | '?' | ';' | ':' | '\'' | ')' | ']' | '%'
+                )
+            });
+            if raw_text.is_empty() || raw_text.ends_with(' ') || starts_with_punct {
                 raw_text.push_str(part.trim_start());
             } else if part.starts_with(' ') {
                 raw_text.push_str(part);

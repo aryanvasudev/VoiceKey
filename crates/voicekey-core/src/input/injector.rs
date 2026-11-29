@@ -19,28 +19,84 @@ static PERSISTENT_UINPUT: std::sync::Mutex<Option<evdev::uinput::VirtualDevice>>
 pub struct KeyInjector;
 
 impl KeyInjector {
+    #[cfg(target_os = "linux")]
+    fn create_uinput_device() -> Result<evdev::uinput::VirtualDevice, CoreError> {
+        let mut keys = AttributeSet::<Key>::new();
+        // Provide full key set 1..=127 so systemd-udevd tags device with ID_INPUT_KEYBOARD=1
+        for code in 1..=127 {
+            keys.insert(Key::new(code));
+        }
+
+        VirtualDeviceBuilder::new()
+            .map_err(|e| CoreError::Input(format!("Failed to open /dev/uinput: {e}")))?
+            .name("VoiceKey Virtual Keyboard")
+            .with_keys(&keys)
+            .and_then(|b| b.build())
+            .map_err(|e| CoreError::Input(format!("Failed to build uinput device: {e}")))
+    }
+
+    #[cfg(target_os = "linux")]
+    fn emit_paste_sequence(
+        device: &mut evdev::uinput::VirtualDevice,
+        is_terminal: bool,
+    ) -> Result<(), CoreError> {
+        let mut pressed: Vec<Key> = Vec::with_capacity(3);
+
+        let result: Result<(), CoreError> = (|| {
+            let ctrl = Key::KEY_LEFTCTRL;
+            device
+                .emit(&[InputEvent::new(EventType::KEY, ctrl.code(), 1)])
+                .map_err(|e| CoreError::Input(format!("uinput emit error: {e}")))?;
+            pressed.push(ctrl);
+            sleep(Duration::from_millis(15));
+
+            if is_terminal {
+                let shift = Key::KEY_LEFTSHIFT;
+                device
+                    .emit(&[InputEvent::new(EventType::KEY, shift.code(), 1)])
+                    .map_err(|e| CoreError::Input(format!("uinput emit error: {e}")))?;
+                pressed.push(shift);
+                sleep(Duration::from_millis(15));
+            }
+
+            let key_v = Key::KEY_V;
+            device
+                .emit(&[InputEvent::new(EventType::KEY, key_v.code(), 1)])
+                .map_err(|e| CoreError::Input(format!("uinput emit error: {e}")))?;
+            pressed.push(key_v);
+            sleep(Duration::from_millis(30));
+
+            while let Some(k) = pressed.pop() {
+                device
+                    .emit(&[InputEvent::new(EventType::KEY, k.code(), 0)])
+                    .map_err(|e| CoreError::Input(format!("uinput emit release error: {e}")))?;
+                sleep(Duration::from_millis(15));
+            }
+
+            Ok(())
+        })();
+
+        // Best-effort release of any modifiers still held down if emit failed mid-chord
+        if result.is_err() {
+            while let Some(k) = pressed.pop() {
+                let _ = device.emit(&[InputEvent::new(EventType::KEY, k.code(), 0)]);
+            }
+        }
+
+        result
+    }
+
     /// Eagerly initialize the hardware keystroke injector virtual device.
     pub fn init() {
         #[cfg(target_os = "linux")]
         {
-            let mut guard = match PERSISTENT_UINPUT.lock() {
-                Ok(g) => g,
-                Err(poisoned) => poisoned.into_inner(),
-            };
+            let mut guard = PERSISTENT_UINPUT
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             if guard.is_none() {
-                let mut keys = AttributeSet::<Key>::new();
-                for code in 1..=127 {
-                    keys.insert(Key::new(code));
-                }
-                if let Ok(builder) = VirtualDeviceBuilder::new() {
-                    if let Ok(dev) = builder
-                        .name("VoiceKey Virtual Keyboard")
-                        .with_keys(&keys)
-                        .and_then(|b| b.build())
-                    {
-                        tracing::info!("Eagerly initialized VoiceKey Virtual Keyboard device.");
-                        *guard = Some(dev);
-                    }
+                if let Ok(dev) = Self::create_uinput_device() {
+                    tracing::info!("Eagerly initialized VoiceKey Virtual Keyboard device.");
+                    *guard = Some(dev);
                 }
             }
         }
@@ -64,7 +120,7 @@ impl KeyInjector {
         #[cfg(not(any(target_os = "linux", target_os = "windows")))]
         {
             let _ = is_terminal;
-            Err(CoreError::Audio(
+            Err(CoreError::Input(
                 "Unsupported OS for keystroke injection".into(),
             ))
         }
@@ -72,100 +128,41 @@ impl KeyInjector {
 
     #[cfg(target_os = "linux")]
     fn inject_linux_uinput(is_terminal: bool) -> Result<(), CoreError> {
-        let mut guard = match PERSISTENT_UINPUT.lock() {
-            Ok(g) => g,
-            Err(poisoned) => poisoned.into_inner(),
-        };
+        let mut guard = PERSISTENT_UINPUT
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
 
         if guard.is_none() {
-            let mut keys = AttributeSet::<Key>::new();
-            // Provide full key set 1..=127 so systemd-udevd tags device with ID_INPUT_KEYBOARD=1
-            for code in 1..=127 {
-                keys.insert(Key::new(code));
+            match Self::create_uinput_device() {
+                Ok(dev) => {
+                    *guard = Some(dev);
+                    // Allow libinput and the Wayland compositor to recognize the new keyboard
+                    sleep(Duration::from_millis(150));
+                }
+                Err(e) => {
+                    drop(guard);
+                    tracing::warn!("{e}, falling back to external tool...");
+                    return Self::inject_linux_fallback(is_terminal);
+                }
             }
-
-            let builder = match VirtualDeviceBuilder::new() {
-                Ok(b) => b,
-                Err(e) => {
-                    tracing::warn!(
-                        "Failed to open /dev/uinput ({e}), falling back to external tool..."
-                    );
-                    return Self::inject_linux_fallback(is_terminal);
-                }
-            };
-
-            let dev = match builder
-                .name("VoiceKey Virtual Keyboard")
-                .with_keys(&keys)
-                .and_then(|b| b.build())
-            {
-                Ok(dev) => dev,
-                Err(e) => {
-                    tracing::warn!(
-                        "Failed to build uinput device ({e}), falling back to external tool..."
-                    );
-                    return Self::inject_linux_fallback(is_terminal);
-                }
-            };
-
-            *guard = Some(dev);
-            // Allow libinput and the Wayland compositor to recognize the new keyboard
-            sleep(Duration::from_millis(150));
         }
 
         if let Some(ref mut device) = *guard {
-            let ctrl_down = InputEvent::new(EventType::KEY, Key::KEY_LEFTCTRL.code(), 1);
-            let shift_down = InputEvent::new(EventType::KEY, Key::KEY_LEFTSHIFT.code(), 1);
-            let v_down = InputEvent::new(EventType::KEY, Key::KEY_V.code(), 1);
-            let v_up = InputEvent::new(EventType::KEY, Key::KEY_V.code(), 0);
-            let shift_up = InputEvent::new(EventType::KEY, Key::KEY_LEFTSHIFT.code(), 0);
-            let ctrl_up = InputEvent::new(EventType::KEY, Key::KEY_LEFTCTRL.code(), 0);
-
-            if is_terminal {
-                device
-                    .emit(&[ctrl_down])
-                    .map_err(|e| CoreError::Audio(format!("uinput emit error: {e}")))?;
-                sleep(Duration::from_millis(15));
-                device
-                    .emit(&[shift_down])
-                    .map_err(|e| CoreError::Audio(format!("uinput emit error: {e}")))?;
-                sleep(Duration::from_millis(15));
-                device
-                    .emit(&[v_down])
-                    .map_err(|e| CoreError::Audio(format!("uinput emit error: {e}")))?;
-                sleep(Duration::from_millis(30));
-                device
-                    .emit(&[v_up])
-                    .map_err(|e| CoreError::Audio(format!("uinput emit error: {e}")))?;
-                sleep(Duration::from_millis(15));
-                device
-                    .emit(&[shift_up])
-                    .map_err(|e| CoreError::Audio(format!("uinput emit error: {e}")))?;
-                sleep(Duration::from_millis(15));
-                device
-                    .emit(&[ctrl_up])
-                    .map_err(|e| CoreError::Audio(format!("uinput emit error: {e}")))?;
-            } else {
-                device
-                    .emit(&[ctrl_down])
-                    .map_err(|e| CoreError::Audio(format!("uinput emit error: {e}")))?;
-                sleep(Duration::from_millis(15));
-                device
-                    .emit(&[v_down])
-                    .map_err(|e| CoreError::Audio(format!("uinput emit error: {e}")))?;
-                sleep(Duration::from_millis(30));
-                device
-                    .emit(&[v_up])
-                    .map_err(|e| CoreError::Audio(format!("uinput emit error: {e}")))?;
-                sleep(Duration::from_millis(15));
-                device
-                    .emit(&[ctrl_up])
-                    .map_err(|e| CoreError::Audio(format!("uinput emit error: {e}")))?;
+            match Self::emit_paste_sequence(device, is_terminal) {
+                Ok(()) => {
+                    sleep(Duration::from_millis(20));
+                    Ok(())
+                }
+                Err(e) => {
+                    // Drop dead/broken VirtualDevice so next call recreates or uses fallback
+                    *guard = None;
+                    drop(guard);
+                    tracing::warn!("uinput emission failed ({e}), trying fallback tools...");
+                    Self::inject_linux_fallback(is_terminal)
+                }
             }
-
-            sleep(Duration::from_millis(20));
-            Ok(())
         } else {
+            drop(guard);
             Self::inject_linux_fallback(is_terminal)
         }
     }
@@ -187,22 +184,22 @@ impl KeyInjector {
                     return Ok(());
                 }
             }
+        }
 
-            // Try ydotool
-            let mut ydo = std::process::Command::new("ydotool");
-            if is_terminal {
-                ydo.args(["key", "29:1", "42:1", "47:1", "47:0", "42:0", "29:0"]);
-            } else {
-                ydo.args(["key", "29:1", "47:1", "47:0", "29:0"]);
-            }
-            if let Ok(status) = ydo.status() {
-                if status.success() {
-                    return Ok(());
-                }
+        // Try ydotool (works across Wayland, X11, and TTY when ydotoold is active)
+        let mut ydo = std::process::Command::new("ydotool");
+        if is_terminal {
+            ydo.args(["key", "29:1", "42:1", "47:1", "47:0", "42:0", "29:0"]);
+        } else {
+            ydo.args(["key", "29:1", "47:1", "47:0", "29:0"]);
+        }
+        if let Ok(status) = ydo.status() {
+            if status.success() {
+                return Ok(());
             }
         }
 
-        // Try xdotool (X11)
+        // Try xdotool (X11) with --clearmodifiers so held hotkey modifiers do not corrupt paste
         if std::env::var_os("DISPLAY").is_some() {
             let key = if is_terminal {
                 "ctrl+shift+v"
@@ -210,7 +207,7 @@ impl KeyInjector {
                 "ctrl+v"
             };
             if let Ok(status) = std::process::Command::new("xdotool")
-                .args(["key", key])
+                .args(["key", "--clearmodifiers", key])
                 .status()
             {
                 if status.success() {
@@ -219,106 +216,78 @@ impl KeyInjector {
             }
         }
 
-        Err(CoreError::Audio(
+        Err(CoreError::Input(
             "Could not inject keystroke: /dev/uinput, wtype, ydotool, and xdotool failed".into(),
         ))
     }
 
     #[cfg(target_os = "windows")]
+    fn make_key_input(
+        vk: u16,
+        flags: u32,
+    ) -> windows_sys::Win32::UI::Input::KeyboardAndMouse::INPUT {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+            INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
+        };
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: vk,
+                    wScan: 0,
+                    dwFlags: flags,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        }
+    }
+
+    #[cfg(target_os = "windows")]
     fn inject_windows_sendinput(is_terminal: bool) -> Result<(), CoreError> {
         use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-            SendInput, INPUT, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_CONTROL, VK_SHIFT,
+            GetAsyncKeyState, SendInput, INPUT, KEYEVENTF_KEYUP, VK_CONTROL, VK_LCONTROL, VK_LMENU,
+            VK_LSHIFT, VK_LWIN, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT,
         };
         const VK_V_CODE: u16 = 0x56;
 
         unsafe {
-            let mut inputs = Vec::new();
+            let mut inputs: Vec<INPUT> = Vec::with_capacity(12);
 
-            // Ctrl down
-            inputs.push(INPUT {
-                r#type: INPUT_KEYBOARD,
-                Anonymous: windows_sys::Win32::UI::Input::KeyboardAndMouse::INPUT_0 {
-                    ki: KEYBDINPUT {
-                        wVk: VK_CONTROL,
-                        wScan: 0,
-                        dwFlags: 0,
-                        time: 0,
-                        dwExtraInfo: 0,
-                    },
-                },
-            });
-
-            if is_terminal {
-                inputs.push(INPUT {
-                    r#type: INPUT_KEYBOARD,
-                    Anonymous: windows_sys::Win32::UI::Input::KeyboardAndMouse::INPUT_0 {
-                        ki: KEYBDINPUT {
-                            wVk: VK_SHIFT,
-                            wScan: 0,
-                            dwFlags: 0,
-                            time: 0,
-                            dwExtraInfo: 0,
-                        },
-                    },
-                });
+            // Release any physically held hotkey modifiers (e.g. Shift/Alt/Win/Ctrl from Ctrl+Shift+Space)
+            // so the injected shortcut is seen cleanly as Ctrl+V or Ctrl+Shift+V.
+            for mod_vk in [
+                VK_LSHIFT,
+                VK_RSHIFT,
+                VK_LMENU,
+                VK_RMENU,
+                VK_LWIN,
+                VK_RWIN,
+                VK_LCONTROL,
+                VK_RCONTROL,
+            ] {
+                if (GetAsyncKeyState(mod_vk as i32) as u16 & 0x8000) != 0 {
+                    inputs.push(Self::make_key_input(mod_vk, KEYEVENTF_KEYUP));
+                }
             }
 
-            // V down
-            inputs.push(INPUT {
-                r#type: INPUT_KEYBOARD,
-                Anonymous: windows_sys::Win32::UI::Input::KeyboardAndMouse::INPUT_0 {
-                    ki: KEYBDINPUT {
-                        wVk: VK_V_CODE,
-                        wScan: 0,
-                        dwFlags: 0,
-                        time: 0,
-                        dwExtraInfo: 0,
-                    },
-                },
-            });
-
-            // V up
-            inputs.push(INPUT {
-                r#type: INPUT_KEYBOARD,
-                Anonymous: windows_sys::Win32::UI::Input::KeyboardAndMouse::INPUT_0 {
-                    ki: KEYBDINPUT {
-                        wVk: VK_V_CODE,
-                        wScan: 0,
-                        dwFlags: KEYEVENTF_KEYUP,
-                        time: 0,
-                        dwExtraInfo: 0,
-                    },
-                },
-            });
+            // Ctrl down
+            inputs.push(Self::make_key_input(VK_CONTROL, 0));
 
             if is_terminal {
-                inputs.push(INPUT {
-                    r#type: INPUT_KEYBOARD,
-                    Anonymous: windows_sys::Win32::UI::Input::KeyboardAndMouse::INPUT_0 {
-                        ki: KEYBDINPUT {
-                            wVk: VK_SHIFT,
-                            wScan: 0,
-                            dwFlags: KEYEVENTF_KEYUP,
-                            time: 0,
-                            dwExtraInfo: 0,
-                        },
-                    },
-                });
+                inputs.push(Self::make_key_input(VK_SHIFT, 0));
+            }
+
+            // V down & up
+            inputs.push(Self::make_key_input(VK_V_CODE, 0));
+            inputs.push(Self::make_key_input(VK_V_CODE, KEYEVENTF_KEYUP));
+
+            if is_terminal {
+                inputs.push(Self::make_key_input(VK_SHIFT, KEYEVENTF_KEYUP));
             }
 
             // Ctrl up
-            inputs.push(INPUT {
-                r#type: INPUT_KEYBOARD,
-                Anonymous: windows_sys::Win32::UI::Input::KeyboardAndMouse::INPUT_0 {
-                    ki: KEYBDINPUT {
-                        wVk: VK_CONTROL,
-                        wScan: 0,
-                        dwFlags: KEYEVENTF_KEYUP,
-                        time: 0,
-                        dwExtraInfo: 0,
-                    },
-                },
-            });
+            inputs.push(Self::make_key_input(VK_CONTROL, KEYEVENTF_KEYUP));
 
             let sent = SendInput(
                 inputs.len() as u32,
@@ -327,7 +296,7 @@ impl KeyInjector {
             );
 
             if sent != inputs.len() as u32 {
-                return Err(CoreError::Audio(
+                return Err(CoreError::Input(
                     "Win32 SendInput failed to inject keystrokes (possibly UIPI elevation restriction)"
                         .into(),
                 ));

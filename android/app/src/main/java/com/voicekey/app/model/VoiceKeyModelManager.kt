@@ -2,6 +2,7 @@ package com.voicekey.app.model
 
 import android.content.Context
 import com.voicekey.app.settings.VoiceKeyPreferences
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -10,6 +11,7 @@ import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Metadata definition for a GGML Whisper quantized model preset.
@@ -34,6 +36,8 @@ class VoiceKeyModelManager(private val context: Context) {
     private val preferences = VoiceKeyPreferences(context)
 
     companion object {
+        private val activeDownloads = ConcurrentHashMap.newKeySet<String>()
+
         val PRESETS = listOf(
             ModelPreset(
                 id = "tiny.en",
@@ -124,12 +128,18 @@ class VoiceKeyModelManager(private val context: Context) {
         preset: ModelPreset,
         onProgress: (downloadedBytes: Long, totalBytes: Long, percentage: Float) -> Unit
     ): Result<File> = withContext(Dispatchers.IO) {
+        if (!activeDownloads.add(preset.id)) {
+            return@withContext Result.failure(
+                IllegalStateException("Download already in progress for ${preset.name}")
+            )
+        }
+
         val targetFile = getModelFile(preset)
         val tempFile = File(getModelsDir(), "${preset.filename}.tmp")
+        var activeConnection: HttpURLConnection? = null
 
         try {
             var currentUrl = preset.url
-            var connection: HttpURLConnection? = null
             var redirectCount = 0
             val maxRedirects = 5
 
@@ -138,14 +148,14 @@ class VoiceKeyModelManager(private val context: Context) {
                 val conn = url.openConnection() as HttpURLConnection
                 conn.connectTimeout = 15000
                 conn.readTimeout = 30000
-                conn.instanceFollowRedirects = true
+                conn.instanceFollowRedirects = false
                 conn.connect()
 
                 val code = conn.responseCode
                 if (code in 301..308) {
                     val location = conn.getHeaderField("Location")
                     conn.disconnect()
-                    if (location != null) {
+                    if (!location.isNullOrBlank()) {
                         currentUrl = if (location.startsWith("http://") || location.startsWith("https://")) {
                             location
                         } else {
@@ -154,18 +164,20 @@ class VoiceKeyModelManager(private val context: Context) {
                         redirectCount++
                         continue
                     }
+                    return@withContext Result.failure(
+                        IllegalStateException("Redirect ($code) missing Location header")
+                    )
                 }
-                connection = conn
+                activeConnection = conn
                 break
             }
 
-            val conn = connection ?: return@withContext Result.failure(
+            val conn = activeConnection ?: return@withContext Result.failure(
                 IllegalStateException("Too many redirects downloading model")
             )
 
             val responseCode = conn.responseCode
             if (responseCode !in 200..299) {
-                conn.disconnect()
                 return@withContext Result.failure(
                     IllegalStateException("HTTP error $responseCode while downloading model")
                 )
@@ -179,6 +191,8 @@ class VoiceKeyModelManager(private val context: Context) {
 
             var downloadedBytes = 0L
             val buffer = ByteArray(16384)
+            var lastPct = -1
+            var lastEmitTimeMs = 0L
 
             conn.inputStream.use { input: InputStream ->
                 FileOutputStream(tempFile).use { output: FileOutputStream ->
@@ -191,11 +205,19 @@ class VoiceKeyModelManager(private val context: Context) {
                         } else {
                             0f
                         }
-                        onProgress(downloadedBytes, totalBytes, percentage)
+                        val pctBucket = percentage.toInt()
+                        val now = System.currentTimeMillis()
+                        if (pctBucket > lastPct || now - lastEmitTimeMs >= 100L) {
+                            lastPct = pctBucket
+                            lastEmitTimeMs = now
+                            onProgress(downloadedBytes, totalBytes, percentage)
+                        }
                     }
                     output.flush()
                 }
             }
+
+            onProgress(downloadedBytes, totalBytes, 100f)
 
             // Verify integrity
             val actualHash = calculateSha256(tempFile)
@@ -222,9 +244,15 @@ class VoiceKeyModelManager(private val context: Context) {
             }
 
             Result.success(targetFile)
+        } catch (ce: CancellationException) {
+            if (tempFile.exists()) tempFile.delete()
+            throw ce
         } catch (e: Exception) {
             if (tempFile.exists()) tempFile.delete()
             Result.failure(e)
+        } finally {
+            activeConnection?.disconnect()
+            activeDownloads.remove(preset.id)
         }
     }
 

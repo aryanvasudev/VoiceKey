@@ -1053,6 +1053,10 @@
     if (pillInfo) pillInfo.addEventListener("mousedown", onDragStart);
 
     document.addEventListener("mouseup", () => {
+      if (dragPollInterval) {
+        clearInterval(dragPollInterval);
+        dragPollInterval = null;
+      }
       setTimeout(checkAndSavePosition, 50);
       setTimeout(checkAndSavePosition, 250);
     });
@@ -1113,20 +1117,25 @@
 
     function renderVocabularyTags() {
       const container = document.getElementById("vocabulary-tags");
-      container.innerHTML = "";
+      container.replaceChildren();
       currentSettings.custom_vocabulary.forEach((term, idx) => {
         const pill = document.createElement("div");
         pill.className = "tag-pill";
-        pill.innerHTML = `<span>${term}</span><span class="tag-remove" data-idx="${idx}">×</span>`;
-        container.appendChild(pill);
-      });
 
-      document.querySelectorAll(".tag-remove").forEach(btn => {
-        btn.addEventListener("click", (e) => {
-          const idx = parseInt(e.target.getAttribute("data-idx"));
+        const labelSpan = document.createElement("span");
+        labelSpan.textContent = term;
+
+        const removeSpan = document.createElement("span");
+        removeSpan.className = "tag-remove";
+        removeSpan.textContent = "×";
+        removeSpan.addEventListener("click", () => {
           currentSettings.custom_vocabulary.splice(idx, 1);
           renderVocabularyTags();
         });
+
+        pill.appendChild(labelSpan);
+        pill.appendChild(removeSpan);
+        container.appendChild(pill);
       });
     }
 
@@ -1153,65 +1162,82 @@
 
         if (models) {
           models.forEach(m => {
+            const safeId = m.id.replace(".", "-");
             const card = document.createElement("div");
-            card.className = `model-card ${m.is_active ? 'active' : ''}`;
-            card.id = `model-card-${m.id.replace('.', '-')}`;
+            card.className = `model-card ${m.is_active ? "active" : ""}`;
+            card.id = `model-card-${safeId}`;
 
-            card.innerHTML = `
-              <div class="model-meta">
-                <h4>
-                  ${m.name}
-                  ${m.is_recommended ? '<span class="badge recommended">Recommended</span>' : ''}
-                  ${m.is_downloaded ? '<span class="badge installed">Installed</span>' : ''}
-                </h4>
-                <p>${m.description} (${m.size_mb.toFixed(1)} MB)</p>
-                <div class="progress-bar-container" id="progress-${m.id.replace('.', '-')}">
-                  <div class="progress-bar-fill" id="fill-${m.id.replace('.', '-')}"></div>
-                </div>
-              </div>
-              <div style="display: flex; gap: 8px; align-items: center;">
-                ${m.is_downloaded ? `
-                  <button class="btn btn-primary btn-activate" data-id="${m.id}" ${m.is_active ? 'disabled' : ''}>
-                    ${m.is_active ? 'Active' : 'Activate'}
-                  </button>
-                ` : `
-                  <button class="btn btn-secondary btn-download" data-id="${m.id}">Download</button>
-                `}
-              </div>
-            `;
-            listContainer.appendChild(card);
-          });
+            const metaDiv = document.createElement("div");
+            metaDiv.className = "model-meta";
 
-          // Wire Download buttons
-          document.querySelectorAll(".btn-download").forEach(btn => {
-            btn.addEventListener("click", async (e) => {
-              const modelId = e.target.getAttribute("data-id");
-              e.target.disabled = true;
-              e.target.innerText = "Downloading...";
-              const progressEl = document.getElementById(`progress-${modelId.replace('.', '-')}`);
-              if (progressEl) progressEl.style.display = "block";
+            const h4 = document.createElement("h4");
+            h4.appendChild(document.createTextNode(m.name + " "));
+            if (m.is_recommended) {
+              const b = document.createElement("span");
+              b.className = "badge recommended";
+              b.textContent = "Recommended";
+              h4.appendChild(b);
+              h4.appendChild(document.createTextNode(" "));
+            }
+            if (m.is_downloaded) {
+              const b = document.createElement("span");
+              b.className = "badge installed";
+              b.textContent = "Installed";
+              h4.appendChild(b);
+            }
 
-              try {
-                await invoke("download_model", { modelId });
-                showToast(`Downloaded & verified ${modelId} successfully!`);
+            const p = document.createElement("p");
+            p.textContent = `${m.description} (${m.size_mb.toFixed(1)} MB)`;
+
+            const progressContainer = document.createElement("div");
+            progressContainer.className = "progress-bar-container";
+            progressContainer.id = `progress-${safeId}`;
+            const progressFill = document.createElement("div");
+            progressFill.className = "progress-bar-fill";
+            progressFill.id = `fill-${safeId}`;
+            progressContainer.appendChild(progressFill);
+
+            metaDiv.appendChild(h4);
+            metaDiv.appendChild(p);
+            metaDiv.appendChild(progressContainer);
+
+            const actionsDiv = document.createElement("div");
+            actionsDiv.style.cssText = "display: flex; gap: 8px; align-items: center;";
+
+            const actionBtn = document.createElement("button");
+            if (m.is_downloaded) {
+              actionBtn.className = "btn btn-primary btn-activate";
+              actionBtn.disabled = !!m.is_active;
+              actionBtn.textContent = m.is_active ? "Active" : "Activate";
+              actionBtn.addEventListener("click", async () => {
+                currentSettings.active_model = m.id;
+                await invoke("save_settings_cmd", { settings: currentSettings });
+                showToast(`Switched active Whisper model to ${m.id}`);
                 loadModelsList();
-              } catch (err) {
-                alert(`Download failed: ${err}`);
-                e.target.disabled = false;
-                e.target.innerText = "Retry";
-              }
-            });
-          });
+              });
+            } else {
+              actionBtn.className = "btn btn-secondary btn-download";
+              actionBtn.textContent = "Download";
+              actionBtn.addEventListener("click", async () => {
+                actionBtn.disabled = true;
+                actionBtn.textContent = "Downloading...";
+                progressContainer.style.display = "block";
+                try {
+                  await invoke("download_model", { modelId: m.id });
+                  showToast(`Downloaded & verified ${m.id} successfully!`);
+                  loadModelsList();
+                } catch (err) {
+                  showToast(`Download failed: ${err}`);
+                  actionBtn.disabled = false;
+                  actionBtn.textContent = "Retry";
+                }
+              });
+            }
 
-          // Wire Activate buttons
-          document.querySelectorAll(".btn-activate").forEach(btn => {
-            btn.addEventListener("click", async (e) => {
-              const modelId = e.target.getAttribute("data-id");
-              currentSettings.active_model = modelId;
-              await invoke("save_settings_cmd", { settings: currentSettings });
-              showToast(`Switched active Whisper model to ${modelId}`);
-              loadModelsList();
-            });
+            actionsDiv.appendChild(actionBtn);
+            card.appendChild(metaDiv);
+            card.appendChild(actionsDiv);
+            listContainer.appendChild(card);
           });
         }
       } catch (e) {
@@ -1249,7 +1275,7 @@
         await invoke("save_settings_cmd", { settings: currentSettings });
         showToast("Settings saved and applied successfully!");
       } catch (e) {
-        alert("Failed to save settings: " + e);
+        showToast("Failed to save settings: " + e);
       }
     });
 

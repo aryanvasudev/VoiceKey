@@ -33,8 +33,9 @@ import com.voicekey.core.VoiceKeyCore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -54,8 +55,9 @@ class VoiceKeyInputMethodService : InputMethodService() {
     private val audioRecorder = VoiceKeyAudioRecorder()
     private lateinit var preferences: VoiceKeyPreferences
     private lateinit var modelManager: VoiceKeyModelManager
+    private val engineMutex = Mutex()
     private var voiceKeyCore: VoiceKeyCore? = null
-    private var loadedModelPath: String? = null
+    private var loadedModelConfigKey: String? = null
 
     // UI View references
     private var rootView: View? = null
@@ -72,7 +74,9 @@ class VoiceKeyInputMethodService : InputMethodService() {
         super.onCreate()
         preferences = VoiceKeyPreferences(this)
         modelManager = VoiceKeyModelManager(this)
-        loadVoiceKeyEngine()
+        serviceScope.launch {
+            ensureVoiceKeyEngineLoaded()
+        }
     }
 
     override fun onCreateInputView(): View {
@@ -105,7 +109,9 @@ class VoiceKeyInputMethodService : InputMethodService() {
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         resetUiState()
-        loadVoiceKeyEngine()
+        serviceScope.launch {
+            ensureVoiceKeyEngineLoaded()
+        }
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
@@ -120,6 +126,10 @@ class VoiceKeyInputMethodService : InputMethodService() {
             stopAudioRecording(shouldTranscribe = false)
         }
         serviceJob.cancel()
+        mainHandler.removeCallbacksAndMessages(null)
+        voiceKeyCore?.close()
+        voiceKeyCore = null
+        loadedModelConfigKey = null
         super.onDestroy()
     }
 
@@ -166,8 +176,6 @@ class VoiceKeyInputMethodService : InputMethodService() {
         }
 
         try {
-            VoiceKeyAudioRecordingService.start(this)
-
             waveformView?.setRecording(true)
             micButton?.setColorFilter(Color.parseColor("#EF4444")) // Crimson recording indicator
             statusTextView?.text = getString(R.string.status_recording)
@@ -177,8 +185,10 @@ class VoiceKeyInputMethodService : InputMethodService() {
                     waveformView?.addAmplitude(normalizedAmp)
                 }
             }
+            VoiceKeyAudioRecordingService.start(this)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to start audio recording", e)
+            VoiceKeyAudioRecordingService.stop(this)
             statusTextView?.text = "Error starting recording"
             resetUiState()
         }
@@ -205,9 +215,7 @@ class VoiceKeyInputMethodService : InputMethodService() {
 
         serviceScope.launch {
             try {
-                val transcription = withContext(Dispatchers.Default) {
-                    processAudioTranscription(pcmBytes)
-                }
+                val transcription = processAudioTranscription(pcmBytes)
 
                 if (!transcription.isNullOrBlank()) {
                     currentInputConnection?.commitText(transcription, 1)
@@ -228,25 +236,23 @@ class VoiceKeyInputMethodService : InputMethodService() {
         }
     }
 
-    private fun processAudioTranscription(pcmBytes: ByteArray): String? {
-        val core = voiceKeyCore ?: run {
-            loadVoiceKeyEngine()
-            voiceKeyCore
-        }
-
+    private suspend fun processAudioTranscription(pcmBytes: ByteArray): String? {
+        val core = ensureVoiceKeyEngineLoaded()
         val prompt = preferences.customVocabulary.ifBlank { null }
         return if (core != null) {
-            try {
-                val result = core.transcribePcm16(
-                    pcmBytes = pcmBytes,
-                    sampleRate = 16000,
-                    channels = 1,
-                    initialPrompt = prompt
-                )
-                result.text.trim()
-            } catch (e: Exception) {
-                Log.e(TAG, "Core transcribe failed: ${e.message}", e)
-                null
+            withContext(Dispatchers.Default) {
+                try {
+                    val result = core.transcribePcm16(
+                        pcmBytes = pcmBytes,
+                        sampleRate = 16000,
+                        channels = 1,
+                        initialPrompt = prompt
+                    )
+                    result.text.trim()
+                } catch (e: Exception) {
+                    Log.e(TAG, "Core transcribe failed: ${e.message}", e)
+                    null
+                }
             }
         } else {
             Log.w(TAG, "No VoiceKeyCore engine or model file loaded.")
@@ -254,39 +260,16 @@ class VoiceKeyInputMethodService : InputMethodService() {
         }
     }
 
-    private fun loadVoiceKeyEngine() {
-        // Check active model from preferences / modelManager first
+    private fun resolveCandidateModelFile(): File? {
         val activeModel = modelManager.getActiveModelFile()
-        val targetPath = activeModel?.takeIf { it.exists() && it.canRead() }?.absolutePath
-
-        if (voiceKeyCore != null && targetPath != null && loadedModelPath == targetPath) {
-            return
+        if (activeModel != null && activeModel.exists() && activeModel.canRead() && activeModel.length() > 0) {
+            return activeModel
         }
 
-        if (activeModel != null && activeModel.exists() && activeModel.canRead()) {
-            try {
-                Log.i(TAG, "Initializing VoiceKeyCore with active model at ${activeModel.absolutePath}")
-                voiceKeyCore = VoiceKeyCore.create(
-                    modelPath = activeModel.absolutePath,
-                    threads = preferences.threadsCount,
-                    language = "en",
-                    enableNormalization = preferences.autoNormalizeEnabled,
-                    enableSpokenPunctuation = preferences.spokenPunctuationEnabled
-                )
-                loadedModelPath = activeModel.absolutePath
-                return
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed initializing VoiceKeyCore with active model ${activeModel.absolutePath}", e)
-            }
-        }
-
-        // Look for model files in standard fallback application directories
         val possibleModelDirs = listOfNotNull(
             getExternalFilesDir(null),
-            filesDir,
-            File("/data/local/tmp")
+            filesDir
         )
-
         val modelNames = listOf(
             "ggml-tiny.en.bin",
             "ggml-tiny.bin",
@@ -294,29 +277,48 @@ class VoiceKeyInputMethodService : InputMethodService() {
             "ggml-base.bin",
             "model.bin"
         )
-
         for (dir in possibleModelDirs) {
             for (name in modelNames) {
                 val candidate = File(dir, name)
                 if (candidate.exists() && candidate.canRead() && candidate.length() > 0) {
-                    if (voiceKeyCore != null && loadedModelPath == candidate.absolutePath) {
-                        return
-                    }
-                    try {
-                        Log.i(TAG, "Initializing VoiceKeyCore with model at ${candidate.absolutePath}")
-                        voiceKeyCore = VoiceKeyCore.create(
-                            modelPath = candidate.absolutePath,
-                            threads = preferences.threadsCount,
-                            language = "en",
-                            enableNormalization = preferences.autoNormalizeEnabled,
-                            enableSpokenPunctuation = preferences.spokenPunctuationEnabled
-                        )
-                        loadedModelPath = candidate.absolutePath
-                        return
-                    } catch (e: Exception) {
-                        Log.e(TAG, "Failed initializing VoiceKeyCore with ${candidate.absolutePath}", e)
-                    }
+                    return candidate
                 }
+            }
+        }
+        return null
+    }
+
+    private suspend fun ensureVoiceKeyEngineLoaded(): VoiceKeyCore? = withContext(Dispatchers.IO) {
+        engineMutex.withLock {
+            val modelFile = resolveCandidateModelFile() ?: return@withLock null
+            val threads = preferences.threadsCount
+            val norm = preferences.autoNormalizeEnabled
+            val punct = preferences.spokenPunctuationEnabled
+            val desiredKey = "${modelFile.absolutePath}|$threads|$norm|$punct"
+
+            if (voiceKeyCore != null && loadedModelConfigKey == desiredKey) {
+                return@withLock voiceKeyCore
+            }
+
+            try {
+                Log.i(TAG, "Initializing VoiceKeyCore with model at ${modelFile.absolutePath}")
+                voiceKeyCore?.close()
+                voiceKeyCore = null
+                loadedModelConfigKey = null
+
+                val created = VoiceKeyCore.create(
+                    modelPath = modelFile.absolutePath,
+                    threads = threads,
+                    language = "en",
+                    enableNormalization = norm,
+                    enableSpokenPunctuation = punct
+                )
+                voiceKeyCore = created
+                loadedModelConfigKey = desiredKey
+                created
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed initializing VoiceKeyCore with ${modelFile.absolutePath}", e)
+                null
             }
         }
     }
@@ -325,7 +327,7 @@ class VoiceKeyInputMethodService : InputMethodService() {
         val ic = currentInputConnection ?: return
         val selectedText = ic.getSelectedText(0)
         if (selectedText.isNullOrEmpty()) {
-            ic.deleteSurroundingText(1, 0)
+            ic.deleteSurroundingTextInCodePoints(1, 0)
         } else {
             ic.commitText("", 1)
         }

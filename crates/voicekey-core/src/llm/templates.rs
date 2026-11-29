@@ -86,41 +86,17 @@ pub struct ParsedVoiceCommand {
 /// - `"VoiceKey [instruction]: [content]"`
 pub fn parse_spoken_command(raw_text: &str) -> Option<ParsedVoiceCommand> {
     let text = raw_text.trim();
-    let lower = text.to_lowercase();
-
-    // Look for prefixes like "voicekey", "voice key", or "vk"
-    let prefix = if lower.starts_with("voicekey ")
-        || lower.starts_with("voicekey:")
-        || lower.starts_with("voicekey,")
-    {
-        "voicekey"
-    } else if lower.starts_with("voice key ")
-        || lower.starts_with("voice key:")
-        || lower.starts_with("voice key,")
-    {
-        "voice key"
-    } else if lower.starts_with("vk ") || lower.starts_with("vk:") {
-        "vk"
-    } else {
-        return None;
-    };
-
-    // Strip prefix
-    let remainder = text[prefix.len()..]
-        .trim_start_matches(|c: char| c == ':' || c == ',' || c.is_whitespace())
-        .trim();
+    let remainder = strip_spoken_prefix(text)?;
     if remainder.is_empty() {
         return None;
     }
 
-    let remainder_lower = remainder.to_lowercase();
-
-    // Check specific known action keywords
-    if let Some(rest) = strip_command_keyword(
-        &remainder_lower,
+    // Check specific known action keywords directly against `remainder` via case-insensitive
+    // ASCII prefix matching (never slicing `original` using `.to_lowercase().len()`).
+    if let Some(payload) = strip_command_keyword(
+        remainder,
         &["bullet points", "bullets", "bullet list", "list"],
     ) {
-        let payload = extract_payload(remainder, rest);
         return Some(ParsedVoiceCommand {
             mode: LlmTransformMode::BulletPoints,
             custom_instruction: None,
@@ -128,11 +104,16 @@ pub fn parse_spoken_command(raw_text: &str) -> Option<ParsedVoiceCommand> {
         });
     }
 
-    if let Some(rest) = strip_command_keyword(
-        &remainder_lower,
-        &["clean", "cleanup", "fix grammar", "clean transcript"],
+    if let Some(payload) = strip_command_keyword(
+        remainder,
+        &[
+            "clean transcript",
+            "clean up",
+            "cleanup",
+            "fix grammar",
+            "clean",
+        ],
     ) {
-        let payload = extract_payload(remainder, rest);
         return Some(ParsedVoiceCommand {
             mode: LlmTransformMode::CleanTranscript,
             custom_instruction: None,
@@ -140,11 +121,10 @@ pub fn parse_spoken_command(raw_text: &str) -> Option<ParsedVoiceCommand> {
         });
     }
 
-    if let Some(rest) = strip_command_keyword(
-        &remainder_lower,
+    if let Some(payload) = strip_command_keyword(
+        remainder,
         &["professional", "formal", "email tone", "business"],
     ) {
-        let payload = extract_payload(remainder, rest);
         return Some(ParsedVoiceCommand {
             mode: LlmTransformMode::ProfessionalTone,
             custom_instruction: None,
@@ -152,8 +132,7 @@ pub fn parse_spoken_command(raw_text: &str) -> Option<ParsedVoiceCommand> {
         });
     }
 
-    if let Some(rest) = strip_command_keyword(&remainder_lower, &["casual", "slack", "friendly"]) {
-        let payload = extract_payload(remainder, rest);
+    if let Some(payload) = strip_command_keyword(remainder, &["casual", "slack", "friendly"]) {
         return Some(ParsedVoiceCommand {
             mode: LlmTransformMode::CasualTone,
             custom_instruction: None,
@@ -161,8 +140,7 @@ pub fn parse_spoken_command(raw_text: &str) -> Option<ParsedVoiceCommand> {
         });
     }
 
-    if let Some(rest) = strip_command_keyword(&remainder_lower, &["code", "syntax", "program"]) {
-        let payload = extract_payload(remainder, rest);
+    if let Some(payload) = strip_command_keyword(remainder, &["code", "syntax", "program"]) {
         return Some(ParsedVoiceCommand {
             mode: LlmTransformMode::VoiceToCode,
             custom_instruction: None,
@@ -191,27 +169,47 @@ pub fn parse_spoken_command(raw_text: &str) -> Option<ParsedVoiceCommand> {
     })
 }
 
-fn strip_command_keyword<'a>(lower_str: &'a str, keywords: &[&str]) -> Option<&'a str> {
-    for kw in keywords {
-        if let Some(next) = lower_str.strip_prefix(kw) {
-            if next.starts_with(':')
-                || next.starts_with(',')
-                || next.starts_with(' ')
-                || next.is_empty()
-            {
-                return Some(next);
-            }
+fn strip_ascii_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
+    let bytes = s.as_bytes();
+    let pbytes = prefix.as_bytes();
+    if bytes.len() < pbytes.len() || !bytes[..pbytes.len()].eq_ignore_ascii_case(pbytes) {
+        return None;
+    }
+    let rest = &s[pbytes.len()..];
+    if rest.is_empty()
+        || rest.starts_with(':')
+        || rest.starts_with(',')
+        || rest.starts_with(char::is_whitespace)
+    {
+        Some(rest)
+    } else {
+        None
+    }
+}
+
+fn strip_spoken_prefix(text: &str) -> Option<&str> {
+    for prefix in ["voicekey", "voice key", "vk"] {
+        if let Some(rest) = strip_ascii_prefix_ci(text, prefix) {
+            return Some(
+                rest.trim_start_matches(|c: char| c == ':' || c == ',' || c.is_whitespace())
+                    .trim(),
+            );
         }
     }
     None
 }
 
-fn extract_payload(original_str: &str, lower_remainder: &str) -> String {
-    let start_offset = original_str.len() - lower_remainder.len();
-    original_str[start_offset..]
-        .trim_start_matches(|c: char| c == ':' || c == ',' || c.is_whitespace())
-        .trim()
-        .to_string()
+fn strip_command_keyword(original_str: &str, keywords: &[&str]) -> Option<String> {
+    for kw in keywords {
+        if let Some(next) = strip_ascii_prefix_ci(original_str, kw) {
+            return Some(
+                next.trim_start_matches(|c: char| c == ':' || c == ',' || c.is_whitespace())
+                    .trim()
+                    .to_string(),
+            );
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -275,5 +273,13 @@ mod tests {
     fn test_non_command_returns_none() {
         let cmd = parse_spoken_command("Today was a great day working on VoiceKey features");
         assert!(cmd.is_none());
+    }
+
+    #[test]
+    fn test_unicode_case_expansion_does_not_panic() {
+        // Turkish capital dotted I and Kelvin sign expand UTF-8 byte lengths on to_lowercase().
+        let cmd = parse_spoken_command("VoiceKey clean: İstanbul K temperature").unwrap();
+        assert_eq!(cmd.mode, LlmTransformMode::CleanTranscript);
+        assert_eq!(cmd.payload, "İstanbul K temperature");
     }
 }

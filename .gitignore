@@ -1,25 +1,29 @@
-# Python-generated files
-__pycache__/
-*.py[oc]
-build/
-dist/
-wheels/
-*.egg-info
-
-# Virtual environments
-.venv
-
 # Rust / Cargo
 target/
-Cargo.lock
+.cargo/config.toml
+
+# Tauri generated schemas
+crates/voicekey-desktop/gen/
+
+# Build & release staging
+release-dist/
+build/
+dist/
 
 # Test audio recordings
 *.wav
 
-# Android build outputs & binaries
+# Android build outputs, generated native binaries & local secrets
 android/**/build/
 android/**/jniLibs/**/*.so
 *.aar
+*.apk
+*.jks
+*.keystore
+android/keystore.properties
 android/local.properties
 android/.gradle/
 android/.idea/
+.idea/
+.venv/
+__pycache__/

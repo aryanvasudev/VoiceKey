@@ -70,7 +70,6 @@ impl HotkeyRouter {
             return Ok(());
         }
 
-        self.is_active.store(true, Ordering::SeqCst);
         let cb = Arc::new(callback);
 
         // Tier 2: Universal Local IPC Server
@@ -101,6 +100,7 @@ impl HotkeyRouter {
         };
 
         self.ipc_server = Some(server);
+        self.is_active.store(true, Ordering::SeqCst);
         tracing::info!("Tier 2 IPC socket listener active.");
 
         Ok(())

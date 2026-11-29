@@ -4,7 +4,6 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Platforms: Linux & Windows](https://img.shields.io/badge/platform-Linux%20%7C%20Windows-blue.svg)](https://github.com/aryanvasudev/VoiceKey)
 [![CI](https://github.com/aryanvasudev/VoiceKey/actions/workflows/ci.yml/badge.svg)](https://github.com/aryanvasudev/VoiceKey/actions/workflows/ci.yml)
-[![Tests Passing](https://img.shields.io/badge/tests-58%20passing-brightgreen.svg)](https://github.com/aryanvasudev/VoiceKey)
 
 > **Blazing fast, 100% offline voice dictation with kernel-level auto-paste for Linux and Windows.**
 
@@ -31,7 +30,7 @@ VoiceKey brings the seamless, distraction-free voice typing experience of tools 
 ```
                                   +---------------------------------------+
                                   | Global Shortcut / Overlay Mic Trigger |
-                                  |  (e.g., F9, Super+Z, or Hold-to-Talk) |
+                                  | (e.g., Ctrl+Shift+Space, F9, Hold-to-Talk)|
                                   +-------------------+-------------------+
                                                       |
                                                       v

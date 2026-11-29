@@ -15,7 +15,7 @@ fn test_spoken_punctuation_parity_with_python_v1() {
         ("warning exclamation mark", "warning!"),
         (
             "key colon value semicolon next hyphen item",
-            "key: value; next- item",
+            "key: value; next-item",
         ),
         (
             "this is a sentence period next sentence question mark yes exclamation point",

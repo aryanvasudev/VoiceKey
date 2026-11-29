@@ -64,9 +64,15 @@ impl VocabularyPrompt {
             .collect::<Vec<String>>()
             .join(", ");
 
-        match (&self.base_prompt, hotwords_str.is_empty()) {
+        let base = self
+            .base_prompt
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
+        match (base, hotwords_str.is_empty()) {
             (Some(base), false) => format!("{}. {}", base.trim_end_matches('.'), hotwords_str),
-            (Some(base), true) => base.clone(),
+            (Some(base), true) => base.to_string(),
             (None, false) => hotwords_str,
             (None, true) => String::new(),
         }

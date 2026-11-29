@@ -81,17 +81,17 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Check workspace
-        run: cargo check --workspace --all-targets -vv
+        run: cargo check --workspace --all-targets --all-features -vv
 
       - name: Run Clippy linter
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 
       - name: Run Workspace Tests
         run: cargo test --workspace --verbose
 
   android:
-    name: Android FFI & AAR Build
-    runs-on: ubuntu-latest
+    name: Android FFI, AAR, APK & Unit Tests
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -99,10 +99,25 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
+          components: clippy
           targets: aarch64-linux-android, x86_64-linux-android
+
+      - name: Setup Rust Cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Setup Gradle Cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('android/**/*.gradle*', 'android/**/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
 
       - name: Install Host Linux build dependencies
         run: |
+          echo "WHISPER_DONT_GENERATE_BINDINGS=1" >> "$GITHUB_ENV"
           sudo apt-get update
           sudo apt-get install -y libasound2-dev
 
@@ -118,13 +133,31 @@ jobs:
           ndk-version: r26d
 
       - name: Install cargo-ndk
-        run: cargo install cargo-ndk
+        run: cargo install cargo-ndk --locked
+
+      - name: Run Android FFI Clippy & Tests
+        run: |
+          cargo clippy -p voicekey-android-ffi --all-targets --all-features -- -D warnings
+          cargo test -p voicekey-android-ffi --verbose
 
       - name: Build Android Native Libraries and Bindings
         run: bash scripts/build_android_native.sh arm64-v8a x86_64
 
-      - name: Package Android AAR
-        run: bash scripts/package_android_aar.sh
+      - name: Verify libc++_shared.so & UniFFI bindings sync
+        run: |
+          test -f android/voicekey-core/src/main/jniLibs/arm64-v8a/libc++_shared.so
+          test -f android/voicekey-core/src/main/jniLibs/x86_64/libc++_shared.so
+          git diff --exit-code android/voicekey-core/src/main/java/com/voicekey/core/ffi/voicekey_android_ffi.kt
+
+      - name: Run Android JVM Unit Tests
+        run: |
+          cd android
+          ./gradlew :voicekey-core:test :app:test
+
+      - name: Package Android AAR & Debug APK
+        run: |
+          bash scripts/package_android_aar.sh
+          cd android && ./gradlew :app:assembleDebug
 
       - name: Upload Android AAR Artifact
         uses: actions/upload-artifact@v4

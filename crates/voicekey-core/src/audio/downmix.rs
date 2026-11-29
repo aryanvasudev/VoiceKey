@@ -7,8 +7,20 @@
 ///
 /// Output samples are clamped to the standard `[-1.0, 1.0]` range.
 pub fn downmix_to_mono(interleaved: &[f32], channels: usize) -> Vec<f32> {
-    if channels <= 1 || interleaved.is_empty() {
-        return interleaved.to_vec();
+    if interleaved.is_empty() {
+        return Vec::new();
+    }
+    if channels <= 1 {
+        return interleaved
+            .iter()
+            .map(|&s| {
+                if s.is_finite() {
+                    s.clamp(-1.0, 1.0)
+                } else {
+                    0.0
+                }
+            })
+            .collect();
     }
 
     let num_frames = interleaved.len() / channels;
@@ -57,5 +69,8 @@ mod tests {
         let stereo = vec![1.0, 1.5]; // average 1.25 -> clamped to 1.0
         let mono = downmix_to_mono(&stereo, 2);
         assert_eq!(mono[0], 1.0);
+
+        let mono_over = downmix_to_mono(&[1.5, -2.0, f32::NAN], 1);
+        assert_eq!(mono_over, vec![1.0, -1.0, 0.0]);
     }
 }

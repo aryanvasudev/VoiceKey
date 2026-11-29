@@ -11,10 +11,9 @@ pub mod llm;
 pub mod text;
 pub mod vad;
 
-pub use audio::{
-    downmix_to_mono, read_wav, write_wav, AudioCaptureManager, AudioDeviceInfo, AudioRecorder,
-    AudioRecorderConfig, AudioResampler, PreRollBuffer,
-};
+pub use audio::{downmix_to_mono, read_wav, write_wav, AudioResampler, PreRollBuffer};
+#[cfg(not(target_os = "android"))]
+pub use audio::{AudioCaptureManager, AudioDeviceInfo, AudioRecorder, AudioRecorderConfig};
 pub use engine::{
     StreamingConfig, StreamingOutput, StreamingTranscriber, TranscriptionResult,
     TranscriptionSegment, WhisperConfig, WhisperEngine,

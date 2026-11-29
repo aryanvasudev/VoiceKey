@@ -29,11 +29,12 @@ class VoiceKeyAudioRecorder(
     private var recordingThread: Thread? = null
 
     // Pre-roll buffer: 16000 samples/sec * 2 bytes/sample * 0.200s = 6400 bytes
-    private val preRollCapacityBytes = (sampleRate * 2 * (preRollMs / 1000.0)).toInt()
+    private val preRollCapacityBytes = (sampleRate.coerceAtLeast(1) * 2 * (preRollMs.coerceAtLeast(0) / 1000.0)).toInt()
     private val preRollBuffer = ByteArray(preRollCapacityBytes)
     private var preRollHead = 0
     private var preRollFilled = false
 
+    private val maxCapturedBytes = sampleRate.coerceAtLeast(16000) * 2 * 600 // 10 min max
     private val capturedAudio = ByteArrayOutputStream()
     private val lock = Any()
 
@@ -41,8 +42,11 @@ class VoiceKeyAudioRecorder(
      * Push audio bytes into the circular pre-roll buffer when idle.
      */
     fun pushPreRoll(data: ByteArray, offset: Int = 0, length: Int = data.size) {
+        if (preRollCapacityBytes <= 0 || length <= 0) return
+        val safeOffset = offset.coerceIn(0, data.size)
+        val safeEnd = (safeOffset + length).coerceAtMost(data.size)
         synchronized(lock) {
-            for (i in offset until offset + length) {
+            for (i in safeOffset until safeEnd) {
                 preRollBuffer[preRollHead] = data[i]
                 preRollHead = (preRollHead + 1) % preRollCapacityBytes
                 if (preRollHead == 0) {
@@ -66,6 +70,9 @@ class VoiceKeyAudioRecorder(
         }
 
         val minBufferSize = AudioRecord.getMinBufferSize(sampleRate, channelConfig, audioFormat)
+        if (minBufferSize <= 0) {
+            throw IllegalStateException("AudioRecord.getMinBufferSize failed (code=$minBufferSize)")
+        }
         val bufferSize = maxOf(minBufferSize, sampleRate * 2 / 10) // At least 100ms buffer
 
         val record = AudioRecord(
@@ -81,24 +88,31 @@ class VoiceKeyAudioRecorder(
             throw IllegalStateException("Failed to initialize AudioRecord (state=${record.state})")
         }
 
-        audioRecord = record
-        isRecording.set(true)
         synchronized(lock) {
             capturedAudio.reset()
-            // Append contents of pre-roll buffer if populated
-            if (preRollFilled) {
-                capturedAudio.write(preRollBuffer, preRollHead, preRollCapacityBytes - preRollHead)
-                if (preRollHead > 0) {
+            if (preRollCapacityBytes > 0) {
+                if (preRollFilled) {
+                    capturedAudio.write(preRollBuffer, preRollHead, preRollCapacityBytes - preRollHead)
+                    if (preRollHead > 0) {
+                        capturedAudio.write(preRollBuffer, 0, preRollHead)
+                    }
+                } else if (preRollHead > 0) {
                     capturedAudio.write(preRollBuffer, 0, preRollHead)
                 }
-            } else if (preRollHead > 0) {
-                capturedAudio.write(preRollBuffer, 0, preRollHead)
             }
             preRollHead = 0
             preRollFilled = false
         }
 
-        record.startRecording()
+        try {
+            record.startRecording()
+        } catch (e: Exception) {
+            record.release()
+            throw e
+        }
+
+        audioRecord = record
+        isRecording.set(true)
 
         recordingThread = thread(name = "VoiceKeyAudioRecordThread", priority = Thread.MAX_PRIORITY) {
             val chunk = ByteArray(1024)
@@ -106,27 +120,23 @@ class VoiceKeyAudioRecorder(
                 val bytesRead = record.read(chunk, 0, chunk.size)
                 if (bytesRead > 0) {
                     synchronized(lock) {
-                        capturedAudio.write(chunk, 0, bytesRead)
-                        for (i in 0 until bytesRead) {
-                            preRollBuffer[preRollHead] = chunk[i]
-                            preRollHead = (preRollHead + 1) % preRollCapacityBytes
-                            if (preRollHead == 0) {
-                                preRollFilled = true
-                            }
+                        val remaining = (maxCapturedBytes - capturedAudio.size()).coerceAtLeast(0)
+                        if (remaining > 0) {
+                            capturedAudio.write(chunk, 0, minOf(bytesRead, remaining))
                         }
                     }
 
                     // Calculate amplitude for UI animation
-                    if (onAmplitude != null) {
+                    val samples = bytesRead / 2
+                    if (onAmplitude != null && samples > 0) {
                         var sumSquares = 0.0
                         var maxPeak = 0
-                        val samples = bytesRead / 2
                         for (i in 0 until samples) {
                             val sample = (chunk[i * 2].toInt() and 0xFF) or (chunk[i * 2 + 1].toInt() shl 8)
                             val shortVal = sample.toShort()
                             val absVal = abs(shortVal.toInt())
                             if (absVal > maxPeak) maxPeak = absVal
-                            sumSquares += shortVal * shortVal
+                            sumSquares += shortVal.toDouble() * shortVal.toDouble()
                         }
                         val rms = sqrt(sumSquares / samples) / 32768.0
                         val peak = maxPeak / 32768.0f
@@ -148,6 +158,8 @@ class VoiceKeyAudioRecorder(
     fun stop(): ByteArray {
         if (!isRecording.get()) {
             synchronized(lock) {
+                preRollHead = 0
+                preRollFilled = false
                 return capturedAudio.toByteArray()
             }
         }
@@ -170,6 +182,8 @@ class VoiceKeyAudioRecorder(
         recordingThread = null
 
         synchronized(lock) {
+            preRollHead = 0
+            preRollFilled = false
             return capturedAudio.toByteArray()
         }
     }

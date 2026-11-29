@@ -11,7 +11,6 @@ CRATE_DIR="${PROJECT_ROOT}/crates/voicekey-android-ffi"
 ANDROID_DIR="${PROJECT_ROOT}/android/voicekey-core"
 JNI_LIBS_DIR="${ANDROID_DIR}/src/main/jniLibs"
 JAVA_SRC_DIR="${ANDROID_DIR}/src/main/java"
-BINDINGS_DIR="${CRATE_DIR}/bindings/kotlin"
 
 echo "=========================================================="
 echo " VoiceKey Android Native Cross-Compilation (cargo-ndk)    "
@@ -65,17 +64,30 @@ rustup target add aarch64-linux-android x86_64-linux-android 2>/dev/null || true
 mkdir -p "${JNI_LIBS_DIR}/arm64-v8a"
 mkdir -p "${JNI_LIBS_DIR}/x86_64"
 mkdir -p "${JAVA_SRC_DIR}"
-mkdir -p "${BINDINGS_DIR}"
 
 # 5. Build for Android targets using cargo-ndk
-BUILD_TARGETS=("${@:-arm64-v8a x86_64}")
+if [[ $# -gt 0 ]]; then
+    BUILD_TARGETS=("$@")
+else
+    BUILD_TARGETS=("arm64-v8a" "x86_64")
+fi
 echo "==> Building native libraries for targets: ${BUILD_TARGETS[*]}..."
 
 export ANDROID_NDK="${ANDROID_NDK_HOME}"
 export CMAKE_ANDROID_NDK="${ANDROID_NDK_HOME}"
 export CMAKE_MAKE_PROGRAM="$(which make 2>/dev/null || echo /usr/bin/make)"
 
-for TARGET in ${BUILD_TARGETS[*]}; do
+ndk_triple_for_abi() {
+    case "$1" in
+        arm64-v8a) echo "aarch64-linux-android" ;;
+        x86_64) echo "x86_64-linux-android" ;;
+        armeabi-v7a) echo "arm-linux-androideabi" ;;
+        x86) echo "i686-linux-android" ;;
+        *) return 1 ;;
+    esac
+}
+
+for TARGET in "${BUILD_TARGETS[@]}"; do
     echo "==> Compiling for ${TARGET} (API 29)..."
     (
         if [[ "${TARGET}" == "arm64-v8a" ]]; then
@@ -94,6 +106,14 @@ for TARGET in ${BUILD_TARGETS[*]}; do
             build --release \
             -p voicekey-android-ffi
     )
+
+    TRIPLE="$(ndk_triple_for_abi "${TARGET}")"
+    LIBCXX_PATH=$(find "${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt" -path "*/sysroot/usr/lib/${TRIPLE}/libc++_shared.so" 2>/dev/null | head -n 1 || true)
+    if [[ -z "${LIBCXX_PATH}" || ! -f "${LIBCXX_PATH}" ]]; then
+        echo "ERROR: Could not locate libc++_shared.so for ${TARGET} (${TRIPLE}) in ${ANDROID_NDK_HOME}" >&2
+        exit 1
+    fi
+    cp -f "${LIBCXX_PATH}" "${JNI_LIBS_DIR}/${TARGET}/libc++_shared.so"
 done
 
 echo "==> Native libraries successfully compiled into ${JNI_LIBS_DIR}:"
@@ -106,9 +126,23 @@ cargo build -p voicekey-android-ffi --features cli --bin uniffi-bindgen
 # Build host cdylib for uniffi-bindgen introspection
 cargo build -p voicekey-android-ffi
 
-HOST_LIB="${PROJECT_ROOT}/target/debug/libvoicekey_android_ffi.so"
-if [[ ! -f "${HOST_LIB}" ]]; then
-    HOST_LIB="${PROJECT_ROOT}/target/release/libvoicekey_android_ffi.so"
+HOST_LIB=""
+for candidate in \
+    "${PROJECT_ROOT}/target/debug/libvoicekey_android_ffi.so" \
+    "${PROJECT_ROOT}/target/debug/libvoicekey_android_ffi.dylib" \
+    "${PROJECT_ROOT}/target/debug/voicekey_android_ffi.dll" \
+    "${PROJECT_ROOT}/target/release/libvoicekey_android_ffi.so" \
+    "${PROJECT_ROOT}/target/release/libvoicekey_android_ffi.dylib" \
+    "${PROJECT_ROOT}/target/release/voicekey_android_ffi.dll"; do
+    if [[ -f "${candidate}" ]]; then
+        HOST_LIB="${candidate}"
+        break
+    fi
+done
+
+if [[ -z "${HOST_LIB}" ]]; then
+    echo "ERROR: Could not locate compiled host cdylib for uniffi-bindgen." >&2
+    exit 1
 fi
 
 echo "==> Generating Kotlin UniFFI bindings from ${HOST_LIB}..."
@@ -117,10 +151,6 @@ cargo run -p voicekey-android-ffi --features cli --bin uniffi-bindgen -- \
     --library "${HOST_LIB}" \
     --language kotlin \
     --out-dir "${JAVA_SRC_DIR}"
-
-# Also mirror into crate bindings directory for tracking
-mkdir -p "${BINDINGS_DIR}"
-cp -r "${JAVA_SRC_DIR}"/* "${BINDINGS_DIR}/"
 
 echo "=========================================================="
 echo " Android native build & UniFFI generation complete!       "

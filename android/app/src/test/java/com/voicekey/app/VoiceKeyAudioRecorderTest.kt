@@ -52,4 +52,12 @@ class VoiceKeyAudioRecorderTest {
 
         assertEquals(0.0f, normalizedAmp, 0.0001f)
     }
+
+    @Test
+    fun testZeroPreRollDoesNotDivideByZero() {
+        val recorder = VoiceKeyAudioRecorder(sampleRate = 16000, preRollMs = 0)
+        recorder.pushPreRoll(byteArrayOf(1, 2, 3, 4))
+        assertFalse(recorder.isRecording())
+        assertEquals(0, recorder.stop().size)
+    }
 }

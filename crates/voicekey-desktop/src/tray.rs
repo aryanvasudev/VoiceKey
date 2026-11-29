@@ -15,16 +15,15 @@ const ICON_RECORDING_BYTES: &[u8] = include_bytes!("../icons/icon_recording.png"
 const ICON_PROCESSING_BYTES: &[u8] = include_bytes!("../icons/icon_processing.png");
 
 /// System tray controller maintaining references to dynamic menu items.
-#[allow(dead_code)]
 pub struct TrayController {
     tray_icon: TrayIcon<Wry>,
     status_item: MenuItem<Wry>,
     toggle_item: MenuItem<Wry>,
-    mute_item: CheckMenuItem<Wry>,
+    _mute_item: CheckMenuItem<Wry>,
     model_tiny_item: CheckMenuItem<Wry>,
     model_base_item: CheckMenuItem<Wry>,
     model_small_item: CheckMenuItem<Wry>,
-    _autostart_item: CheckMenuItem<Wry>,
+    autostart_item: CheckMenuItem<Wry>,
 }
 
 impl TrayController {
@@ -53,17 +52,15 @@ impl TrayController {
     }
 
     /// Update model selection checks.
-    #[allow(dead_code)]
     pub fn update_active_model(&self, model: &str) {
         let _ = self.model_tiny_item.set_checked(model == "tiny.en");
         let _ = self.model_base_item.set_checked(model == "base.en");
         let _ = self.model_small_item.set_checked(model == "small.en");
     }
 
-    /// Update mute check item.
-    #[allow(dead_code)]
-    pub fn update_mute(&self, is_muted: bool) {
-        let _ = self.mute_item.set_checked(is_muted);
+    /// Update autostart check item cleanly from Settings.
+    pub fn update_autostart(&self, enabled: bool) {
+        let _ = self.autostart_item.set_checked(enabled);
     }
 }
 
@@ -221,15 +218,18 @@ pub fn setup_tray(
                     "autostart" => {
                         let manager = app.autolaunch();
                         if let Ok(enabled) = manager.is_enabled() {
-                            if enabled {
-                                let _ = manager.disable();
-                                let _ = autostart.set_checked(false);
-                                info!("Disabled application autostart.");
-                            } else {
+                            let next = !enabled;
+                            if next {
                                 let _ = manager.enable();
-                                let _ = autostart.set_checked(true);
                                 info!("Enabled application autostart.");
+                            } else {
+                                let _ = manager.disable();
+                                info!("Disabled application autostart.");
                             }
+                            let _ = autostart.set_checked(next);
+                            let mut s = crate::settings::load_settings();
+                            s.launch_at_startup = next;
+                            let _ = crate::settings::save_settings(&s);
                         }
                     }
                     "overlay" => {
@@ -262,11 +262,11 @@ pub fn setup_tray(
         tray_icon,
         status_item,
         toggle_item,
-        mute_item,
+        _mute_item: mute_item,
         model_tiny_item,
         model_base_item,
         model_small_item,
-        _autostart_item: autostart_item,
+        autostart_item,
     });
 
     // Start background watcher to update tray icon on state changes

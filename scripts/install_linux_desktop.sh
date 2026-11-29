@@ -38,6 +38,7 @@ echo -e "\n${CYAN}[2/5] Installing Binaries to ${BIN_DIR}...${NC}"
 mkdir -p "$BIN_DIR"
 cp -f "$DESKTOP_BIN" "$BIN_DIR/voicekey-desktop"
 cp -f "$CLI_BIN" "$BIN_DIR/voicekey-cli"
+ln -sf "$BIN_DIR/voicekey-cli" "$BIN_DIR/voicekey"
 chmod +x "$BIN_DIR/voicekey-desktop" "$BIN_DIR/voicekey-cli"
 echo -e "${GREEN}✓ Binaries installed: voicekey-desktop, voicekey-cli${NC}"
 

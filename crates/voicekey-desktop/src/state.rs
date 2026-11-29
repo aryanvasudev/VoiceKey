@@ -138,7 +138,6 @@ pub fn resolve_model_path(model_name: &str) -> Option<PathBuf> {
     if let Some(c) = dirs::cache_dir() {
         search_dirs.push(c.join("voicekey").join("models"));
     }
-    search_dirs.push(PathBuf::from("/tmp/voicekey/models"));
 
     let candidates = [
         format!("ggml-{}.bin", model_name),
@@ -176,8 +175,75 @@ pub fn resolve_model_path(model_name: &str) -> Option<PathBuf> {
     None
 }
 
-/// Spawn the Tokio actor state machine task.
+async fn get_or_load_engine(
+    cached_engine: &mut Option<(String, Arc<WhisperEngine>)>,
+    model_name: &str,
+    settings: &crate::settings::SettingsPayload,
+) -> Option<Arc<WhisperEngine>> {
+    if let Some((ref cached_name, ref eng)) = cached_engine {
+        if cached_name == model_name {
+            return Some(Arc::clone(eng));
+        }
+    }
+
+    let path = resolve_model_path(model_name)?;
+    let initial_prompt = if !settings.custom_vocabulary.is_empty() {
+        Some(settings.custom_vocabulary.join(", "))
+    } else {
+        None
+    };
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4);
+    let cfg = WhisperConfig {
+        model_path: path,
+        language: Some("en".into()),
+        threads,
+        temperature: 0.0,
+        translate: false,
+        initial_prompt,
+        enable_normalization: true,
+        enable_spoken_punctuation: settings.spoken_punctuation,
+    };
+
+    match tokio::task::spawn_blocking(move || WhisperEngine::load_from_file(cfg)).await {
+        Ok(Ok(eng)) => {
+            let arc_eng = Arc::new(eng);
+            *cached_engine = Some((model_name.to_string(), Arc::clone(&arc_eng)));
+            Some(arc_eng)
+        }
+        Ok(Err(e)) => {
+            error!("Failed to load Whisper model: {e}");
+            None
+        }
+        Err(e) => {
+            error!("Whisper model loader task panicked/failed: {e}");
+            None
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn notify_desktop(timeout_ms: &str, body: String) {
+    let timeout = timeout_ms.to_string();
+    std::thread::spawn(move || {
+        let _ = std::process::Command::new("notify-send")
+            .args(["-a", "VoiceKey", "-t", &timeout, "VoiceKey", &body])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    });
+}
+
+/// Spawn the Tokio actor state machine task using persisted desktop settings.
 pub fn spawn_actor() -> EngineHandle {
+    spawn_actor_with_settings(crate::settings::load_settings())
+}
+
+/// Spawn the Tokio actor state machine task with an explicit initial settings snapshot.
+pub fn spawn_actor_with_settings(
+    initial_settings: crate::settings::SettingsPayload,
+) -> EngineHandle {
     let (cmd_tx, mut cmd_rx) = mpsc::channel::<ActorCommand>(32);
     let (state_tx, state_rx) = watch::channel(EngineState::Idle);
     let (partial_tx, partial_rx) = watch::channel(String::new());
@@ -185,7 +251,7 @@ pub fn spawn_actor() -> EngineHandle {
     let actor_cmd_tx = cmd_tx.clone();
     tauri::async_runtime::spawn(async move {
         let mut state = EngineState::Idle;
-        let mut settings = crate::settings::load_settings();
+        let mut settings = initial_settings;
         let mut model_name = settings.active_model.clone();
         let mut is_muted = false;
         let mut active_recorder: Option<Arc<std::sync::Mutex<AudioRecorder>>> = None;
@@ -259,69 +325,67 @@ pub fn spawn_actor() -> EngineHandle {
                             state = EngineState::Recording;
                             let _ = state_tx.send(state);
 
-                            // Pre-warm Whisper engine if not yet cached
-                            if cached_engine.is_none() {
-                                if let Some(path) = resolve_model_path(&model_name) {
-                                    let initial_prompt = if !settings.custom_vocabulary.is_empty() {
-                                        Some(settings.custom_vocabulary.join(", "))
-                                    } else {
-                                        None
-                                    };
-                                    let cfg = WhisperConfig {
-                                        model_path: path,
-                                        language: Some("en".into()),
-                                        threads: 4,
-                                        temperature: 0.0,
-                                        translate: false,
-                                        initial_prompt,
-                                        enable_normalization: true,
-                                        enable_spoken_punctuation: settings.spoken_punctuation,
-                                    };
-                                    if let Ok(eng) = WhisperEngine::load_from_file(cfg) {
-                                        cached_engine = Some((model_name.clone(), Arc::new(eng)));
-                                    }
-                                }
-                            }
+                            // Pre-warm Whisper engine off the async runtime thread.
+                            let eng_handle =
+                                get_or_load_engine(&mut cached_engine, &model_name, &settings)
+                                    .await;
 
-                            let settings = crate::settings::load_settings();
-                            if settings.streaming_enabled || settings.auto_commit_silence {
+                            let active_settings = settings.clone();
+                            if active_settings.streaming_enabled
+                                || active_settings.auto_commit_silence
+                            {
                                 let rec_handle = Arc::clone(&rec_arc);
-                                let eng_handle = cached_engine.as_ref().map(|(_, e)| Arc::clone(e));
                                 let cmd_sender = actor_cmd_tx.clone();
                                 let partial_sender = partial_tx.clone();
 
                                 tauri::async_runtime::spawn(async move {
-                                    let mut last_sample_len = 0;
-                                    let mut last_onset_check_idx = 0;
+                                    let mut session_16k: Vec<f32> = Vec::new();
+                                    let mut last_sample_len: usize = 0;
+                                    let mut last_onset_check_idx: usize = 0;
                                     let mut last_text = String::new();
                                     let mut speech_detected_in_session = false;
                                     let silence_limit_samples =
-                                        settings.silence_timeout_ms as usize * 16;
+                                        active_settings.silence_timeout_ms as usize * 16;
 
                                     loop {
                                         tokio::time::sleep(tokio::time::Duration::from_millis(250))
                                             .await;
 
-                                        let (is_rec, samples) = {
-                                            if let Ok(guard) = rec_handle.lock() {
-                                                let rec = guard.is_recording();
-                                                let s = guard.peek_samples().unwrap_or_default();
-                                                (rec, s)
+                                        let (is_rec, new_samples) = {
+                                            let mut guard = rec_handle
+                                                .lock()
+                                                .unwrap_or_else(|p| p.into_inner());
+                                            let rec = guard.is_recording();
+                                            let s = if rec {
+                                                guard.drain_new_samples_16k().unwrap_or_default()
                                             } else {
-                                                (false, Vec::new())
-                                            }
+                                                Vec::new()
+                                            };
+                                            (rec, s)
                                         };
 
                                         if !is_rec {
                                             break;
                                         }
 
-                                        let len = samples.len();
+                                        if !new_samples.is_empty() {
+                                            session_16k.extend_from_slice(&new_samples);
+                                            if session_16k.len() > 320_000 {
+                                                let trim = session_16k.len() - 320_000;
+                                                session_16k.drain(..trim);
+                                                last_sample_len =
+                                                    last_sample_len.saturating_sub(trim);
+                                                last_onset_check_idx =
+                                                    last_onset_check_idx.saturating_sub(trim);
+                                            }
+                                        }
 
-                                        // Track speech onset across all unseen audio since last check
+                                        let len = session_16k.len();
+
+                                        // Track speech onset across unseen samples.
                                         if !speech_detected_in_session && len > last_onset_check_idx
                                         {
-                                            let unseen = &samples[last_onset_check_idx..];
+                                            let unseen = &session_16k[last_onset_check_idx..];
                                             for chunk in unseen.chunks(512) {
                                                 if voicekey_core::vad::EnergyVad::calculate_rms(
                                                     chunk,
@@ -334,14 +398,14 @@ pub fn spawn_actor() -> EngineHandle {
                                             last_onset_check_idx = len;
                                         }
 
-                                        // Speculative inference if streaming is enabled, at least 500ms audio and 250ms since last check
-                                        if settings.streaming_enabled
+                                        // Speculative inference on sliding 10s lookback window.
+                                        if active_settings.streaming_enabled
                                             && len >= 8000
                                             && len.saturating_sub(last_sample_len) >= 4000
                                         {
                                             if let Some(ref eng) = eng_handle {
-                                                let start_idx = len.saturating_sub(160000); // 10s lookback
-                                                let window = samples[start_idx..].to_vec();
+                                                let start_idx = len.saturating_sub(160_000);
+                                                let window = session_16k[start_idx..].to_vec();
                                                 let eng_ref = Arc::clone(eng);
 
                                                 if let Ok(Ok(res)) =
@@ -361,39 +425,25 @@ pub fn spawn_actor() -> EngineHandle {
                                             }
                                         }
 
-                                        // Adaptive VAD Silence auto-commit
-                                        if settings.auto_commit_silence
+                                        // Adaptive VAD Silence auto-commit.
+                                        if active_settings.auto_commit_silence
                                             && speech_detected_in_session
                                             && silence_limit_samples > 0
-                                            && len > silence_limit_samples
+                                            && len >= silence_limit_samples
                                         {
-                                            // Refresh samples snapshot right before evaluating auto-commit
-                                            let refreshed_samples = {
-                                                if let Ok(guard) = rec_handle.lock() {
-                                                    guard.peek_samples().unwrap_or_default()
-                                                } else {
-                                                    Vec::new()
-                                                }
-                                            };
-                                            let r_len = refreshed_samples.len();
-                                            if r_len >= silence_limit_samples {
-                                                let tail = &refreshed_samples
-                                                    [r_len - silence_limit_samples..];
-                                                let tail_rms =
-                                                    voicekey_core::vad::EnergyVad::calculate_rms(
-                                                        tail,
-                                                    );
+                                            let tail = &session_16k[len - silence_limit_samples..];
+                                            let tail_rms =
+                                                voicekey_core::vad::EnergyVad::calculate_rms(tail);
 
-                                                if tail_rms < 0.0006 {
-                                                    info!(
-                                                        "Adaptive VAD silence auto-commit triggered for session {} after {}ms silence",
-                                                        session_id, settings.silence_timeout_ms
-                                                    );
-                                                    let _ = cmd_sender
-                                                        .send(ActorCommand::AutoCommit(session_id))
-                                                        .await;
-                                                    break;
-                                                }
+                                            if tail_rms < 0.0006 {
+                                                info!(
+                                                    "Adaptive VAD silence auto-commit triggered for session {} after {}ms silence",
+                                                    session_id, active_settings.silence_timeout_ms
+                                                );
+                                                let _ = cmd_sender
+                                                    .send(ActorCommand::AutoCommit(session_id))
+                                                    .await;
+                                                break;
                                             }
                                         }
                                     }
@@ -410,7 +460,14 @@ pub fn spawn_actor() -> EngineHandle {
                             let _ = state_tx.send(state);
 
                             let samples = if let Some(rec) = active_recorder.take() {
-                                rec.lock().unwrap().stop().unwrap_or_default()
+                                tokio::task::spawn_blocking(move || {
+                                    rec.lock()
+                                        .unwrap_or_else(|p| p.into_inner())
+                                        .stop()
+                                        .unwrap_or_default()
+                                })
+                                .await
+                                .unwrap_or_default()
                             } else {
                                 Vec::new()
                             };
@@ -447,16 +504,10 @@ pub fn spawn_actor() -> EngineHandle {
                                 #[cfg(target_os = "linux")]
                                 {
                                     if rms < 0.0001 {
-                                        let _ = std::process::Command::new("notify-send")
-                                            .args([
-                                                "-a",
-                                                "VoiceKey",
-                                                "-t",
-                                                "3500",
-                                                "VoiceKey",
-                                                "⚠ Microphone input is silent (RMS: 0.0). Check if your microphone is muted or volume is low.",
-                                            ])
-                                            .spawn();
+                                        notify_desktop(
+                                            "3500",
+                                            "⚠ Microphone input is silent (RMS: 0.0). Check if your microphone is muted or volume is low.".into(),
+                                        );
                                     }
                                 }
                                 state = EngineState::Idle;
@@ -464,60 +515,19 @@ pub fn spawn_actor() -> EngineHandle {
                                 continue;
                             }
 
-                            // Load or retrieve cached Whisper engine
-                            let engine = if let Some((ref cached_name, ref eng)) = cached_engine {
-                                if cached_name == &model_name {
-                                    Some(Arc::clone(eng))
-                                } else {
-                                    None
-                                }
-                            } else {
-                                None
-                            };
-
-                            let engine = match engine {
+                            let engine = match get_or_load_engine(
+                                &mut cached_engine,
+                                &model_name,
+                                &settings,
+                            )
+                            .await
+                            {
                                 Some(eng) => eng,
                                 None => {
-                                    if let Some(path) = resolve_model_path(&model_name) {
-                                        let cfg = WhisperConfig {
-                                            model_path: path,
-                                            language: Some("en".into()),
-                                            threads: 4,
-                                            temperature: 0.0,
-                                            translate: false,
-                                            initial_prompt: if !settings
-                                                .custom_vocabulary
-                                                .is_empty()
-                                            {
-                                                Some(settings.custom_vocabulary.join(", "))
-                                            } else {
-                                                None
-                                            },
-                                            enable_normalization: true,
-                                            enable_spoken_punctuation: settings.spoken_punctuation,
-                                        };
-                                        match WhisperEngine::load_from_file(cfg) {
-                                            Ok(eng) => {
-                                                let arc_eng = Arc::new(eng);
-                                                cached_engine = Some((
-                                                    model_name.clone(),
-                                                    Arc::clone(&arc_eng),
-                                                ));
-                                                arc_eng
-                                            }
-                                            Err(e) => {
-                                                error!("Failed to load Whisper model: {e}");
-                                                state = EngineState::Idle;
-                                                let _ = state_tx.send(state);
-                                                continue;
-                                            }
-                                        }
-                                    } else {
-                                        warn!("Whisper model '{}' not found on disk.", model_name);
-                                        state = EngineState::Idle;
-                                        let _ = state_tx.send(state);
-                                        continue;
-                                    }
+                                    warn!("Whisper model '{}' unavailable on disk.", model_name);
+                                    state = EngineState::Idle;
+                                    let _ = state_tx.send(state);
+                                    continue;
                                 }
                             };
 
@@ -555,12 +565,9 @@ pub fn spawn_actor() -> EngineHandle {
                                     voicekey_core::audio::SoundCue::Complete,
                                 );
 
-                                // Load current user settings for debounce delay & LLM configuration
-                                let current_settings = crate::settings::load_settings();
-
-                                // Smart LLM Post-Processing (0ms fast path if disabled and no spoken command keyword)
+                                // Use actor settings snapshot for debounce delay & LLM configuration
+                                let settings_clone = settings.clone();
                                 let text_to_transform = result.text.clone();
-                                let settings_clone = current_settings.clone();
                                 let text_to_paste = tokio::task::spawn_blocking(move || {
                                     let forced_mode = if settings_clone.llm_enabled {
                                         match settings_clone.llm_transform_mode.as_str() {
@@ -603,8 +610,8 @@ pub fn spawn_actor() -> EngineHandle {
                                 .unwrap_or_else(|_| result.text.clone());
 
                                 let paste_text = text_to_paste.clone();
-                                let delay_ms = current_settings.clipboard_delay_ms;
-                                let preserve = current_settings.clipboard_preserve;
+                                let delay_ms = settings.clipboard_delay_ms;
+                                let preserve = settings.clipboard_preserve;
                                 let paste_res = tokio::task::spawn_blocking(move || {
                                     ClipboardManager::paste_and_restore(
                                         &paste_text,
@@ -617,21 +624,14 @@ pub fn spawn_actor() -> EngineHandle {
 
                                 #[cfg(target_os = "linux")]
                                 {
-                                    let preview = if result.text.len() <= 50 {
-                                        result.text.clone()
+                                    let preview = if text_to_paste.chars().count() <= 50 {
+                                        text_to_paste.clone()
                                     } else {
-                                        format!("{}...", &result.text[..47])
+                                        let truncated: String =
+                                            text_to_paste.chars().take(47).collect();
+                                        format!("{truncated}...")
                                     };
-                                    let _ = std::process::Command::new("notify-send")
-                                        .args([
-                                            "-a",
-                                            "VoiceKey",
-                                            "-t",
-                                            "2000",
-                                            "VoiceKey",
-                                            &format!("✅ Pasted: \"{}\"", preview),
-                                        ])
-                                        .spawn();
+                                    notify_desktop("2000", format!("✅ Pasted: \"{}\"", preview));
                                 }
                             } else {
                                 info!("Transcription produced empty text, nothing to paste.");
@@ -640,16 +640,10 @@ pub fn spawn_actor() -> EngineHandle {
                                 );
                                 #[cfg(target_os = "linux")]
                                 {
-                                    let _ = std::process::Command::new("notify-send")
-                                        .args([
-                                            "-a",
-                                            "VoiceKey",
-                                            "-t",
-                                            "3000",
-                                            "VoiceKey",
-                                            "⚠ No speech recognized in audio.",
-                                        ])
-                                        .spawn();
+                                    notify_desktop(
+                                        "3000",
+                                        "⚠ No speech recognized in audio.".into(),
+                                    );
                                 }
                             }
 
@@ -666,10 +660,14 @@ pub fn spawn_actor() -> EngineHandle {
                 }
                 ActorCommand::Cancel => {
                     current_session_id = current_session_id.wrapping_add(1);
+                    let _ = partial_tx.send(String::new());
                     if state == EngineState::Recording {
                         info!("Recording cancelled by user.");
                         if let Some(rec) = active_recorder.take() {
-                            let _ = rec.lock().unwrap().stop();
+                            let _ = tokio::task::spawn_blocking(move || {
+                                let _ = rec.lock().unwrap_or_else(|p| p.into_inner()).stop();
+                            })
+                            .await;
                         }
                         state = EngineState::Idle;
                         let _ = state_tx.send(state);
@@ -685,7 +683,10 @@ pub fn spawn_actor() -> EngineHandle {
                         "Actor received updated settings: model={}",
                         new_settings.active_model
                     );
-                    if settings.active_model != new_settings.active_model {
+                    if settings.active_model != new_settings.active_model
+                        || settings.spoken_punctuation != new_settings.spoken_punctuation
+                        || settings.custom_vocabulary != new_settings.custom_vocabulary
+                    {
                         model_name = new_settings.active_model.clone();
                         cached_engine = None;
                     }
@@ -693,12 +694,16 @@ pub fn spawn_actor() -> EngineHandle {
                 }
                 ActorCommand::ToggleMute => {
                     is_muted = !is_muted;
+                    let _ = partial_tx.send(String::new());
                     info!("Microphone mute state changed: is_muted={}", is_muted);
                     if is_muted {
                         current_session_id = current_session_id.wrapping_add(1);
                         if state == EngineState::Recording {
                             if let Some(rec) = active_recorder.take() {
-                                let _ = rec.lock().unwrap().stop();
+                                let _ = tokio::task::spawn_blocking(move || {
+                                    let _ = rec.lock().unwrap_or_else(|p| p.into_inner()).stop();
+                                })
+                                .await;
                             }
                             state = EngineState::Idle;
                             let _ = state_tx.send(state);
@@ -707,12 +712,16 @@ pub fn spawn_actor() -> EngineHandle {
                 }
                 ActorCommand::SetMute(muted) => {
                     is_muted = muted;
+                    let _ = partial_tx.send(String::new());
                     info!("Microphone mute explicitly set to: {}", is_muted);
                     if is_muted {
                         current_session_id = current_session_id.wrapping_add(1);
                         if state == EngineState::Recording {
                             if let Some(rec) = active_recorder.take() {
-                                let _ = rec.lock().unwrap().stop();
+                                let _ = tokio::task::spawn_blocking(move || {
+                                    let _ = rec.lock().unwrap_or_else(|p| p.into_inner()).stop();
+                                })
+                                .await;
                             }
                             state = EngineState::Idle;
                             let _ = state_tx.send(state);
@@ -724,7 +733,7 @@ pub fn spawn_actor() -> EngineHandle {
                         state,
                         model: model_name.clone(),
                         is_muted,
-                        active_device: None,
+                        active_device: settings.audio_device.clone(),
                     });
                 }
             }
@@ -744,7 +753,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_state_machine_initial_status() {
-        let handle = spawn_actor();
+        let handle = spawn_actor_with_settings(crate::settings::SettingsPayload::default());
         let status = handle.get_status().await.expect("Expected status");
         assert_eq!(status.state, EngineState::Idle);
         assert_eq!(status.model, "base.en");
@@ -753,7 +762,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_state_machine_mute_toggle() {
-        let handle = spawn_actor();
+        let handle = spawn_actor_with_settings(crate::settings::SettingsPayload::default());
         handle.toggle_mute().await;
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         let status = handle.get_status().await.expect("Expected status");
@@ -767,10 +776,25 @@ mod tests {
 
     #[tokio::test]
     async fn test_state_machine_model_selection() {
-        let handle = spawn_actor();
+        let handle = spawn_actor_with_settings(crate::settings::SettingsPayload::default());
         handle.set_model("tiny.en".into()).await;
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         let status = handle.get_status().await.expect("Expected status");
         assert_eq!(status.model, "tiny.en");
+    }
+
+    #[tokio::test]
+    async fn test_update_settings_updates_device_and_model() {
+        let handle = spawn_actor_with_settings(crate::settings::SettingsPayload::default());
+        let updated = crate::settings::SettingsPayload {
+            active_model: "small.en".into(),
+            audio_device: Some("Studio Mic".into()),
+            ..Default::default()
+        };
+        handle.update_settings(updated).await;
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let status = handle.get_status().await.expect("Expected status");
+        assert_eq!(status.model, "small.en");
+        assert_eq!(status.active_device.as_deref(), Some("Studio Mic"));
     }
 }

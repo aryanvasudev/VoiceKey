@@ -26,13 +26,16 @@ if [[ "${1:-}" == "--remove" || "${1:-}" == "-r" ]]; then
     exit 0
 fi
 
-# Locate voicekeyd binary
-VOICEKEYD_BIN="$(which voicekeyd 2>/dev/null || true)"
-if [[ -z "$VOICEKEYD_BIN" ]]; then
-    if [[ -f "$PROJECT_DIR/.venv/bin/voicekeyd" ]]; then
-        VOICEKEYD_BIN="$PROJECT_DIR/.venv/bin/voicekeyd"
+# Locate voicekey-desktop binary
+DESKTOP_BIN="$(command -v voicekey-desktop 2>/dev/null || true)"
+if [[ -z "$DESKTOP_BIN" ]]; then
+    if [[ -x "${HOME}/.local/bin/voicekey-desktop" ]]; then
+        DESKTOP_BIN="${HOME}/.local/bin/voicekey-desktop"
+    elif [[ -x "${PROJECT_DIR}/target/release/voicekey-desktop" ]]; then
+        DESKTOP_BIN="${PROJECT_DIR}/target/release/voicekey-desktop"
     else
-        VOICEKEYD_BIN="$(which python3) -m voicekey.daemon"
+        echo "Error: 'voicekey-desktop' binary not found. Run ./install.sh or cargo build --release -p voicekey-desktop first." >&2
+        exit 1
     fi
 fi
 
@@ -41,20 +44,19 @@ mkdir -p "$SERVICE_DIR"
 echo "Creating systemd user service: $SERVICE_FILE"
 cat > "$SERVICE_FILE" <<EOF
 [Unit]
-Description=VoiceKey Speech-to-Text Background Daemon
+Description=VoiceKey Voice Dictation Background Daemon
 Documentation=https://github.com/aryanvasudev/VoiceKey
 PartOf=graphical-session.target
 After=graphical-session.target pipewire.service sound.target
 
 [Service]
 Type=simple
-ExecStart=$VOICEKEYD_BIN
+ExecStart=$DESKTOP_BIN
 Restart=on-failure
 RestartSec=3s
-Environment=PYTHONUNBUFFERED=1
 
 [Install]
-WantedBy=default.target
+WantedBy=graphical-session.target
 EOF
 
 echo "Reloading systemd daemon..."
@@ -71,4 +73,4 @@ echo "✅ VoiceKey service installed, enabled, and started!"
 echo "Check status anytime with:"
 echo "  systemctl --user status voicekey.service"
 echo "  or"
-echo "  voicekey autostart --status"
+echo "  voicekey-cli status"

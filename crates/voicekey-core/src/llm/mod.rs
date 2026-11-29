@@ -40,10 +40,16 @@ pub fn process_with_llm(
     };
 
     let system_prompt = if mode == LlmTransformMode::Custom {
-        if let Some(ref custom) = custom_instruction {
-            custom.as_str()
-        } else {
-            mode.system_prompt()
+        match custom_instruction
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(custom) => custom,
+            None => {
+                warn!("LlmTransformMode::Custom invoked without custom instruction; using default system prompt");
+                mode.system_prompt()
+            }
         }
     } else {
         mode.system_prompt()

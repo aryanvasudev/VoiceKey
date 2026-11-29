@@ -10,7 +10,7 @@ class VoiceKeyCoreTest {
     fun testVersionRetrieval() {
         val ver = VoiceKeyCore.version()
         assertNotNull(ver)
-        assertEquals("0.2.0", ver)
+        assertEquals("0.2.3", ver)
     }
 
     @Test
@@ -75,5 +75,28 @@ class VoiceKeyCoreTest {
         } catch (e: VoiceKeyFfiException) {
             assertTrue(e is VoiceKeyFfiException.ModelNotFound)
         }
+    }
+
+    @Test
+    fun testTransformAndAdaptiveVadHelpers() {
+        val bullets = VoiceKeyCore.transformText(
+            "VoiceKey bullets: item one and then item two",
+            mode = 0
+        )
+        assertTrue(bullets.contains("- Item one"))
+        assertTrue(bullets.contains("- Item two"))
+
+        val silence = FloatArray(16000) { 0.0f }
+        assertFalse(VoiceKeyCore.adaptiveVadCheckSilence(silence, 200))
+
+        val speechThenSilence = FloatArray(16000) { i ->
+            if (i < 8000) (0.5 * kotlin.math.sin(i * 0.1)).toFloat() else 0.0f
+        }
+        assertTrue(VoiceKeyCore.adaptiveVadCheckSilence(speechThenSilence, 200))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun testPcm16RejectsZeroSampleRate() {
+        VoiceKeyCore.pcm16ToSamples(byteArrayOf(0, 0), sampleRate = 0, channels = 1)
     }
 }

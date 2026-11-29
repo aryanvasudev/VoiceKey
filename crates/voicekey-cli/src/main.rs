@@ -1,5 +1,5 @@
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -62,8 +62,12 @@ enum Commands {
         model: String,
 
         /// Enable spoken punctuation commands ("comma" -> ",", "new line" -> "\n")
-        #[arg(long, default_value_t = true)]
+        #[arg(long, overrides_with = "no_spoken_punct")]
         spoken_punct: bool,
+
+        /// Disable spoken punctuation conversion
+        #[arg(long, overrides_with = "spoken_punct")]
+        no_spoken_punct: bool,
 
         /// Initial prompt for vocabulary biasing and context conditioning
         #[arg(short, long)]
@@ -93,8 +97,12 @@ enum Commands {
         device: Option<String>,
 
         /// Enable spoken punctuation conversion
-        #[arg(long, default_value_t = true)]
+        #[arg(long, overrides_with = "no_spoken_punct")]
         spoken_punct: bool,
+
+        /// Disable spoken punctuation conversion
+        #[arg(long, overrides_with = "spoken_punct")]
+        no_spoken_punct: bool,
 
         /// Initial prompt for vocabulary biasing
         #[arg(short, long)]
@@ -192,17 +200,32 @@ fn main() -> Result<()> {
             file,
             model,
             spoken_punct,
+            no_spoken_punct,
             prompt,
             threads,
             language,
-        } => handle_transcribe(file, model, spoken_punct, prompt, threads, language)?,
+        } => handle_transcribe(
+            file,
+            model,
+            spoken_punct || !no_spoken_punct,
+            prompt,
+            threads,
+            language,
+        )?,
         Commands::Listen {
             duration,
             model,
             device,
             spoken_punct,
+            no_spoken_punct,
             prompt,
-        } => handle_listen(duration, model, device, spoken_punct, prompt)?,
+        } => handle_listen(
+            duration,
+            model,
+            device,
+            spoken_punct || !no_spoken_punct,
+            prompt,
+        )?,
         Commands::Doctor => handle_doctor()?,
         Commands::Toggle => handle_ipc(IpcCommand::Toggle)?,
         Commands::Start => handle_ipc(IpcCommand::Start)?,
@@ -261,12 +284,22 @@ fn handle_devices() -> Result<()> {
     Ok(())
 }
 
+fn validate_duration(duration: Option<f64>) -> Result<Option<f64>> {
+    if let Some(d) = duration {
+        if !d.is_finite() || d <= 0.0 {
+            bail!("--duration must be a positive finite number of seconds (got {d})");
+        }
+    }
+    Ok(duration)
+}
+
 fn handle_record(
     output: PathBuf,
     duration: Option<f64>,
     device: Option<String>,
     pre_roll_ms: u32,
 ) -> Result<()> {
+    let duration = validate_duration(duration)?;
     let config = AudioRecorderConfig {
         device_name: device.clone(),
         pre_roll_ms,
@@ -300,7 +333,7 @@ fn handle_record(
                 (elapsed as u64) / 60,
                 (elapsed as u64) % 60
             );
-            io::stdout().flush().unwrap();
+            let _ = io::stdout().flush();
             std::thread::sleep(Duration::from_millis(100));
         }
     });
@@ -336,13 +369,7 @@ fn handle_record(
     Ok(())
 }
 
-fn resolve_model_path(model_name_or_path: &str) -> Result<PathBuf> {
-    let direct_path = Path::new(model_name_or_path);
-    if direct_path.exists() {
-        return Ok(direct_path.to_path_buf());
-    }
-
-    // Check standard VoiceKey models directory: ~/.local/share/voicekey/models
+fn standard_model_search_dirs() -> Vec<PathBuf> {
     let mut search_dirs = Vec::new();
     if let Some(data_dir) = dirs::data_dir() {
         search_dirs.push(data_dir.join("voicekey").join("models"));
@@ -350,7 +377,16 @@ fn resolve_model_path(model_name_or_path: &str) -> Result<PathBuf> {
     if let Some(cache_dir) = dirs::cache_dir() {
         search_dirs.push(cache_dir.join("voicekey").join("models"));
     }
-    search_dirs.push(PathBuf::from("/tmp/voicekey/models"));
+    search_dirs
+}
+
+fn resolve_model_path(model_name_or_path: &str) -> Result<PathBuf> {
+    let direct_path = Path::new(model_name_or_path);
+    if direct_path.exists() {
+        return Ok(direct_path.to_path_buf());
+    }
+
+    let search_dirs = standard_model_search_dirs();
 
     let candidate_names = [
         format!("ggml-{}.bin", model_name_or_path),
@@ -368,11 +404,18 @@ fn resolve_model_path(model_name_or_path: &str) -> Result<PathBuf> {
         }
     }
 
+    let download_dir = search_dirs
+        .first()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| "~/.local/share/voicekey/models".to_string());
+
     // Model not found locally, display helpful guidance
     bail!(
-        "Whisper model '{}' not found at direct path or in standard locations:\n{}\n\nTo download a quantized GGML model:\n  mkdir -p ~/.local/share/voicekey/models\n  curl -L https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin -o ~/.local/share/voicekey/models/ggml-base.en.bin",
+        "Whisper model '{}' not found at direct path or in standard locations:\n{}\n\nTo download the GGML base.en model:\n  mkdir -p \"{}\"\n  curl -L https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin -o \"{}/ggml-base.en.bin\"",
         model_name_or_path,
-        search_dirs.iter().map(|d| format!("  - {}", d.display())).collect::<Vec<_>>().join("\n")
+        search_dirs.iter().map(|d| format!("  - {}", d.display())).collect::<Vec<_>>().join("\n"),
+        download_dir,
+        download_dir
     );
 }
 
@@ -404,7 +447,7 @@ fn handle_transcribe(
     // Resample to 16,000 Hz if necessary
     if sample_rate != 16000 {
         print!("Resampling {} Hz -> 16000 Hz...", sample_rate);
-        io::stdout().flush().unwrap();
+        let _ = io::stdout().flush();
         let resampler =
             AudioResampler::new(sample_rate, 16000).context("Failed to initialize resampler")?;
         samples = resampler.resample(&samples).context("Resampling failed")?;
@@ -432,13 +475,13 @@ fn handle_transcribe(
     };
 
     print!("Loading model...");
-    io::stdout().flush().unwrap();
+    let _ = io::stdout().flush();
     let load_start = Instant::now();
     let engine = WhisperEngine::load_from_file(config).context("Failed to load Whisper model")?;
     println!(" Loaded in {:.2}s", load_start.elapsed().as_secs_f64());
 
     print!("Transcribing...");
-    io::stdout().flush().unwrap();
+    let _ = io::stdout().flush();
     let start_time = Instant::now();
     let result = engine
         .transcribe(&samples)
@@ -480,6 +523,7 @@ fn handle_listen(
     spoken_punct: bool,
     prompt: Option<String>,
 ) -> Result<()> {
+    let duration = validate_duration(duration)?;
     println!(
         "{}",
         "=== Interactive VoiceKey Dictation Test ===".bold().cyan()
@@ -503,7 +547,7 @@ fn handle_listen(
     };
 
     print!("Initializing Whisper engine...");
-    io::stdout().flush().unwrap();
+    let _ = io::stdout().flush();
     let engine = WhisperEngine::load_from_file(config).context("Failed to load Whisper model")?;
     println!(" Ready.");
 
@@ -514,9 +558,11 @@ fn handle_listen(
     };
     let mut recorder = AudioRecorder::new(rec_config);
 
-    println!("\nPress Enter to START dictation...");
-    let mut dummy = String::new();
-    let _ = io::stdin().read_line(&mut dummy);
+    if duration.is_none() {
+        println!("\nPress Enter to START dictation...");
+        let mut dummy = String::new();
+        let _ = io::stdin().read_line(&mut dummy);
+    }
 
     recorder.start().context("Failed to start audio stream")?;
 
@@ -533,7 +579,7 @@ fn handle_listen(
                 (el as u64) / 60,
                 (el as u64) % 60
             );
-            io::stdout().flush().unwrap();
+            let _ = io::stdout().flush();
             std::thread::sleep(Duration::from_millis(100));
         }
     });
@@ -563,7 +609,7 @@ fn handle_listen(
     }
 
     print!("Transcribing...");
-    io::stdout().flush().unwrap();
+    let _ = io::stdout().flush();
     let t0 = Instant::now();
     let result = engine.transcribe(&samples)?;
     println!(" ({:.2}s)", t0.elapsed().as_secs_f64());
@@ -593,11 +639,13 @@ fn handle_doctor() -> Result<()> {
     // 1. Audio input devices
     println!("\n{}", "1. Audio Subsystem & Microphones:".bold());
     let mgr = AudioCaptureManager::new();
+    let mut audio_devices_ok = false;
     match mgr.list_input_devices() {
         Ok(devices) => {
             if devices.is_empty() {
                 println!("   {} No input devices found!", "✗".bold().red());
             } else {
+                audio_devices_ok = true;
                 println!(
                     "   {} Found {} audio input device(s):",
                     "✓".bold().green(),
@@ -664,14 +712,7 @@ fn handle_doctor() -> Result<()> {
 
     // 3. GGML Whisper Models on Disk
     println!("\n{}", "3. Quantized GGML Models on Disk:".bold());
-    let mut search_dirs = Vec::new();
-    if let Some(data_dir) = dirs::data_dir() {
-        search_dirs.push(data_dir.join("voicekey").join("models"));
-    }
-    if let Some(cache_dir) = dirs::cache_dir() {
-        search_dirs.push(cache_dir.join("voicekey").join("models"));
-    }
-    search_dirs.push(PathBuf::from("/tmp/voicekey/models"));
+    let search_dirs = standard_model_search_dirs();
 
     let mut found_models = Vec::new();
     for dir in &search_dirs {
@@ -695,6 +736,10 @@ fn handle_doctor() -> Result<()> {
     }
 
     if found_models.is_empty() {
+        let download_dir = search_dirs
+            .first()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| "~/.local/share/voicekey/models".to_string());
         println!(
             "   {} No GGML models found in standard directories.",
             "⚠".bold().yellow()
@@ -707,8 +752,11 @@ fn handle_doctor() -> Result<()> {
             "\n   {} Run this command to download the fast base.en model:",
             "TIP:".cyan()
         );
-        println!("     mkdir -p ~/.local/share/voicekey/models");
-        println!("     curl -L https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin -o ~/.local/share/voicekey/models/ggml-base.en.bin");
+        println!("     mkdir -p \"{}\"", download_dir);
+        println!(
+            "     curl -L https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin -o \"{}/ggml-base.en.bin\"",
+            download_dir
+        );
     } else {
         println!(
             "   {} Found {} model(s):",
@@ -729,10 +777,17 @@ fn handle_doctor() -> Result<()> {
         "   {} Core DSP, VAD & inference engine compiled natively.",
         "✓".green()
     );
-    println!(
-        "   {} Cross-platform ALSA/WASAPI audio pipeline active.",
-        "✓".green()
-    );
+    if audio_devices_ok {
+        println!(
+            "   {} Cross-platform ALSA/WASAPI audio pipeline active.",
+            "✓".green()
+        );
+    } else {
+        println!(
+            "   {} No active audio input device detected on host.",
+            "⚠".yellow()
+        );
+    }
 
     Ok(())
 }
@@ -775,7 +830,7 @@ fn handle_paste(text: String, preserve: bool, delay_ms: u64) -> Result<()> {
             "Standard Desktop GUI (Ctrl+V)".green()
         }
     );
-    println!("Payload Size: {} characters", text.len());
+    println!("Payload Size: {} characters", text.chars().count());
     println!(
         "Clipboard Preservation: {}",
         if preserve {
@@ -800,12 +855,18 @@ fn handle_transform(text: String, mode: String, endpoint: String, model: String)
     println!("{} {}", "Input:".bold(), text);
 
     let forced_mode = match mode.to_lowercase().as_str() {
+        "auto" => None,
         "clean" => Some(voicekey_core::llm::LlmTransformMode::CleanTranscript),
         "bullets" | "bullet" => Some(voicekey_core::llm::LlmTransformMode::BulletPoints),
         "professional" | "formal" => Some(voicekey_core::llm::LlmTransformMode::ProfessionalTone),
         "casual" => Some(voicekey_core::llm::LlmTransformMode::CasualTone),
         "code" => Some(voicekey_core::llm::LlmTransformMode::VoiceToCode),
-        _ => None, // "auto" uses spoken command parsing or direct text
+        other => {
+            bail!(
+                "Unknown transform mode '{}'. Valid modes: auto, clean, bullets, professional, casual, code",
+                other
+            );
+        }
     };
 
     let cfg = voicekey_core::llm::LlmConfig {
@@ -826,7 +887,6 @@ fn handle_transform(text: String, mode: String, endpoint: String, model: String)
     Ok(())
 }
 
-#[allow(clippy::chunks_exact_to_as_chunks)]
 fn handle_stream(
     duration: Option<f64>,
     model: String,
@@ -835,6 +895,11 @@ fn handle_stream(
     silence_ms: u32,
     prompt: Option<String>,
 ) -> Result<()> {
+    let duration = validate_duration(duration)?;
+    if duration.is_none() && !auto_commit && !io::stdin().is_terminal() {
+        bail!("Non-interactive stream requires --duration, --auto-commit, or a terminal stdin");
+    }
+
     println!(
         "{}",
         "=== VoiceKey Streaming Transcription & Speculative Output ==="
@@ -902,7 +967,7 @@ fn handle_stream(
         "\n{}",
         "Speak into your microphone. Real-time speculative text streams below:".italic()
     );
-    if duration.is_none() {
+    if duration.is_none() && io::stdin().is_terminal() {
         println!(
             "{}",
             "(Press Enter to stop and commit final output)".dimmed()
@@ -912,21 +977,17 @@ fn handle_stream(
     let running = Arc::new(AtomicBool::new(true));
     let r = running.clone();
 
-    // Spawn non-blocking Enter key listener whenever duration is None
-    if duration.is_none() {
+    if duration.is_none() && io::stdin().is_terminal() {
         std::thread::spawn(move || {
             let mut line = String::new();
-            if let Ok(n) = io::stdin().read_line(&mut line) {
-                if n > 0 {
-                    r.store(false, Ordering::SeqCst);
-                }
-            }
+            let _ = io::stdin().read_line(&mut line);
+            r.store(false, Ordering::SeqCst);
         });
     }
 
     let start_time = Instant::now();
-    let mut last_sample_count = 0;
     let mut completed_transcripts: Vec<String> = Vec::new();
+    let mut committed_by_auto = false;
 
     while running.load(Ordering::SeqCst) {
         if let Some(d) = duration {
@@ -937,79 +998,53 @@ fn handle_stream(
 
         std::thread::sleep(Duration::from_millis(50));
 
-        if let Ok(samples) = recorder.peek_samples() {
-            if samples.len() > last_sample_count {
-                let available = &samples[last_sample_count..];
-                let full_frames_samples = (available.len() / 512) * 512;
-                if full_frames_samples > 0 {
-                    let to_process = &available[..full_frames_samples];
-                    for frame in to_process.chunks_exact(512) {
-                        match transcriber.feed_frame(frame) {
-                            Ok(voicekey_core::engine::StreamingOutput::Partial {
-                                text, ..
-                            }) => {
-                                print!("\r\x1b[2K{} {}", "[LIVE]".bold().green(), text);
-                                let _ = io::stdout().flush();
-                            }
-                            Ok(voicekey_core::engine::StreamingOutput::Final { result }) => {
-                                println!(
-                                    "\n{} {}",
-                                    "[UTTERANCE COMPLETE]".bold().cyan(),
-                                    result.text
-                                );
-                                if !result.text.trim().is_empty() {
-                                    completed_transcripts.push(result.text);
-                                }
-                                if auto_commit {
-                                    running.store(false, Ordering::SeqCst);
-                                    break;
-                                }
-                            }
-                            Ok(voicekey_core::engine::StreamingOutput::None) => {}
-                            Err(e) => {
-                                eprintln!("\nStreaming error: {}", e);
-                                if auto_commit {
-                                    running.store(false, Ordering::SeqCst);
-                                    break;
-                                }
-                            }
+        if let Ok(samples) = recorder.drain_new_samples_16k() {
+            if !samples.is_empty() {
+                match transcriber.feed_frame(&samples) {
+                    Ok(voicekey_core::engine::StreamingOutput::Partial { text, .. }) => {
+                        print!("\r\x1b[2K{} {}", "[LIVE]".bold().green(), text);
+                        let _ = io::stdout().flush();
+                    }
+                    Ok(voicekey_core::engine::StreamingOutput::Final { result }) => {
+                        println!("\n{} {}", "[UTTERANCE COMPLETE]".bold().cyan(), result.text);
+                        if !result.text.trim().is_empty() {
+                            completed_transcripts.push(result.text);
+                        }
+                        if auto_commit {
+                            committed_by_auto = true;
+                            running.store(false, Ordering::SeqCst);
+                            break;
                         }
                     }
-                    last_sample_count += full_frames_samples;
+                    Ok(voicekey_core::engine::StreamingOutput::None) => {}
+                    Err(e) => {
+                        eprintln!("\nStreaming error: {}", e);
+                        if auto_commit {
+                            running.store(false, Ordering::SeqCst);
+                            break;
+                        }
+                    }
                 }
             }
         }
     }
 
-    // Stop recorder and consume any remaining audio suffix exactly once
-    let final_samples = recorder.stop().unwrap_or_default();
-    if final_samples.len() > last_sample_count {
-        let suffix = &final_samples[last_sample_count..];
-        for frame in suffix.chunks_exact(512) {
+    let tail_samples = recorder.stop_streaming_tail_16k().unwrap_or_default();
+    if !committed_by_auto {
+        if !tail_samples.is_empty() {
             if let voicekey_core::engine::StreamingOutput::Final { result } =
-                transcriber.feed_frame(frame)?
+                transcriber.feed_frame(&tail_samples)?
             {
                 if !result.text.trim().is_empty() {
                     completed_transcripts.push(result.text);
                 }
             }
         }
-        let rem = suffix.len() % 512;
-        if rem > 0 {
-            let short_frame = &suffix[suffix.len() - rem..];
-            if let voicekey_core::engine::StreamingOutput::Final { result } =
-                transcriber.feed_frame(short_frame)?
-            {
-                if !result.text.trim().is_empty() {
-                    completed_transcripts.push(result.text);
-                }
-            }
-        }
-    }
 
-    let final_res = transcriber.finish()?;
-    if !final_res.text.trim().is_empty() {
-        completed_transcripts.push(final_res.text);
+        let final_res = transcriber.finish()?;
+        if !final_res.text.trim().is_empty() {
+            completed_transcripts.push(final_res.text);
+        }
     }
 
     let full_transcript = completed_transcripts.join(" ");

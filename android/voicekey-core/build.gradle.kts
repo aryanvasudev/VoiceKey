@@ -45,6 +45,15 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+
+    testOptions {
+        unitTests.all {
+            it.systemProperty(
+                "jna.library.path",
+                "${rootDir}/../target/debug:${rootDir}/../target/release"
+            )
+        }
+    }
 }
 
 dependencies {

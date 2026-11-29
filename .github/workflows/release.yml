@@ -7,9 +7,8 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: "Release Tag (e.g. v0.2.2)"
-        required: false
-        default: "v0.2.2"
+        description: "Release Tag (e.g. v0.2.3)"
+        required: true
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -19,22 +18,107 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  build-release:
-    name: Build Release (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    permissions:
-      contents: write
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-24.04
-            target: x86_64-unknown-linux-gnu
-            artifact_name: linux-x86_64
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-            artifact_name: windows-x86_64
+  resolve-tag:
+    name: Resolve Release Tag
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - id: meta
+        shell: bash
+        run: |
+          TAG="${{ inputs.tag_name || github.ref_name }}"
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+.*$ ]]; then
+            echo "Invalid release tag '$TAG'. Expected format like v0.2.3" >&2
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
 
+  build-linux:
+    name: Build Release (Linux x86_64)
+    needs: resolve-tag
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Setup Rust Cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install Linux build dependencies
+        run: |
+          echo "WHISPER_DONT_GENERATE_BINDINGS=1" >> "$GITHUB_ENV"
+          sudo apt-get update
+          sudo apt-get install -y \
+            libasound2-dev \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            libssl-dev \
+            librsvg2-dev \
+            file
+
+      - name: Install Tauri CLI
+        run: cargo install tauri-cli --version "^2.0.0" --locked
+
+      - name: Verify Formatting & Run Linux Tests
+        run: |
+          cargo fmt --all -- --check
+          cargo test -p voicekey-core -p voicekey-cli -p voicekey-desktop
+
+      - name: Build Headless CLI Binary
+        run: cargo build --release -p voicekey-cli
+
+      - name: Build Desktop Application Bundles
+        working-directory: crates/voicekey-desktop
+        run: cargo tauri build
+
+      - name: Stage Linux Release Artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf release-linux && mkdir -p release-linux
+          RELEASE_TAG="${{ needs.resolve-tag.outputs.tag }}"
+
+          # Stage standalone CLI archive without repo-only source build scripts
+          CLI_STAGE="$(mktemp -d)"
+          trap 'rm -rf "$CLI_STAGE"' EXIT
+          cp target/release/voicekey-cli "$CLI_STAGE/"
+          cp scripts/99-voicekey-uinput.rules "$CLI_STAGE/"
+          cp LICENSE "$CLI_STAGE/"
+          tar -czvf "release-linux/voicekey-cli-${RELEASE_TAG}-linux-x86_64.tar.gz" -C "$CLI_STAGE" .
+
+          # Stage Tauri bundles explicitly (exclude helper tools like linuxdeploy-*.AppImage)
+          DEB_FILES=(target/release/bundle/deb/*.deb)
+          RPM_FILES=(target/release/bundle/rpm/*.rpm)
+          APPIMAGE_FILES=(target/release/bundle/appimage/VoiceKey_*.AppImage)
+
+          test -f "${DEB_FILES[0]}"
+          test -f "${RPM_FILES[0]}"
+          test -f "${APPIMAGE_FILES[0]}"
+
+          cp "${DEB_FILES[@]}" release-linux/
+          cp "${RPM_FILES[@]}" release-linux/
+          cp "${APPIMAGE_FILES[@]}" release-linux/
+
+          ls -la release-linux/
+
+      - name: Upload Linux Staging Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: release-linux/*
+
+  build-windows:
+    name: Build Release (Windows x86_64)
+    needs: resolve-tag
+    runs-on: windows-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -45,46 +129,32 @@ jobs:
       - name: Setup Rust Cache
         uses: Swatinem/rust-cache@v2
 
-      - name: Install Linux build dependencies
-        if: runner.os == 'Linux'
-        run: |
-          echo "WHISPER_DONT_GENERATE_BINDINGS=1" >> "$GITHUB_ENV"
-          sudo apt-get update
-          sudo apt-get install -y \
-            libasound2-dev \
-            libwebkit2gtk-4.1-dev \
-            libayatana-appindicator3-dev \
-            libssl-dev \
-            librsvg2-dev
-
       - name: Set up MSVC Developer Command Prompt
-        if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
 
       - name: Install LLVM and Clang
-        if: runner.os == 'Windows'
         uses: KyleMayes/install-llvm-action@v2
         with:
           version: "18.1.8"
 
       - name: Configure Windows LLVM / libclang
-        if: runner.os == 'Windows'
         run: |
           echo "LIBCLANG_PATH=$env:LLVM_PATH\bin" >> $env:GITHUB_ENV
           echo "$env:LLVM_PATH\bin" >> $env:GITHUB_PATH
 
-          # Strip MinGW, Strawberry Perl, and Git/usr/bin from PATH to prevent GNU headers/tools leakage
           $filteredPath = ($env:PATH -split ';' | Where-Object { $_ -notmatch 'mingw|strawberry|git\\usr\\bin' }) -join ';'
           echo "PATH=$filteredPath" >> $env:GITHUB_ENV
 
-          # Forward MSVC/Windows SDK include directories to bindgen via BINDGEN_EXTRA_CLANG_ARGS
           $extraArgs = ($env:INCLUDE -split ';' | Where-Object { $_ -ne '' } | ForEach-Object { "-I`"$_`"" }) -join ' '
           "BINDGEN_EXTRA_CLANG_ARGS=$extraArgs" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Install Tauri CLI
         run: cargo install tauri-cli --version "^2.0.0" --locked
+
+      - name: Run Windows Tests
+        run: cargo test --workspace
 
       - name: Build Headless CLI Binary
         run: cargo build --release -p voicekey-cli
@@ -93,59 +163,39 @@ jobs:
         working-directory: crates/voicekey-desktop
         run: cargo tauri build
 
-      - name: Stage Linux Release Artifacts
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          mkdir -p release-dist
-          RELEASE_TAG="${{ inputs.tag_name || github.ref_name }}"
-          # Stage CLI archive
-          tar -czvf release-dist/voicekey-cli-${RELEASE_TAG}-linux-x86_64.tar.gz \
-            -C target/release voicekey-cli \
-            -C ../../scripts 99-voicekey-uinput.rules voicekey.desktop install_linux_desktop.sh || \
-          tar -czvf release-dist/voicekey-cli-${RELEASE_TAG}-linux-x86_64.tar.gz \
-            -C target/release voicekey-cli \
-            -C scripts 99-voicekey-uinput.rules voicekey.desktop install_linux_desktop.sh
-
-          # Stage Tauri bundles from target directories
-          find target/release/bundle crates/voicekey-desktop/target/release/bundle -name "*.deb" -exec cp {} release-dist/ \; 2>/dev/null || true
-          find target/release/bundle crates/voicekey-desktop/target/release/bundle -name "*.rpm" -exec cp {} release-dist/ \; 2>/dev/null || true
-          find target/release/bundle crates/voicekey-desktop/target/release/bundle -name "*.AppImage" -exec cp {} release-dist/ \; 2>/dev/null || true
-
-          # Generate checksums
-          cd release-dist
-          sha256sum * > SHA256SUMS-linux-x86_64.txt
-
       - name: Stage Windows Release Artifacts
-        if: runner.os == 'Windows'
-        shell: bash
+        shell: pwsh
         run: |
-          mkdir -p release-dist
-          RELEASE_TAG="${{ inputs.tag_name || github.ref_name }}"
-          # Stage CLI archive
-          7z a release-dist/voicekey-cli-${RELEASE_TAG}-windows-x86_64.zip ./target/release/voicekey-cli.exe
+          $ErrorActionPreference = "Stop"
+          if (Test-Path release-windows) { Remove-Item -Recurse -Force release-windows }
+          New-Item -ItemType Directory -Path release-windows | Out-Null
+          $tag = "${{ needs.resolve-tag.outputs.tag }}"
 
-          # Stage Tauri bundles (.msi, .exe)
-          find target/release/bundle crates/voicekey-desktop/target/release/bundle -name "*.exe" -exec cp {} release-dist/ \; 2>/dev/null || true
-          find target/release/bundle crates/voicekey-desktop/target/release/bundle -name "*.msi" -exec cp {} release-dist/ \; 2>/dev/null || true
+          if (-not (Test-Path ".\target\release\voicekey-cli.exe")) {
+            throw "Missing voicekey-cli.exe"
+          }
+          Compress-Archive -Path ".\target\release\voicekey-cli.exe", ".\LICENSE" -DestinationPath "release-windows\voicekey-cli-$tag-windows-x86_64.zip" -Force
 
-          # Generate checksums
-          cd release-dist
-          sha256sum * > SHA256SUMS-windows-x86_64.txt
+          $exeFiles = Get-ChildItem -Path ".\target\release\bundle\nsis" -Filter "*-setup.exe" -File
+          $msiFiles = Get-ChildItem -Path ".\target\release\bundle\msi" -Filter "*.msi" -File
 
-      - name: Upload Artifacts to GitHub Release
-        uses: softprops/action-gh-release@v2
+          if ($exeFiles.Count -eq 0) { throw "No NSIS *-setup.exe bundle found" }
+          if ($msiFiles.Count -eq 0) { throw "No WiX *.msi bundle found" }
+
+          $exeFiles | Copy-Item -Destination release-windows\ -Force
+          $msiFiles | Copy-Item -Destination release-windows\ -Force
+          Get-ChildItem release-windows\
+
+      - name: Upload Windows Staging Artifact
+        uses: actions/upload-artifact@v4
         with:
-          tag_name: ${{ inputs.tag_name || github.ref_name }}
-          files: release-dist/*
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          name: release-windows
+          path: release-windows/*
 
   build-android:
-    name: Build Android Release (AAR & APK)
+    name: Build Release (Android AAR & APK)
+    needs: resolve-tag
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -155,8 +205,22 @@ jobs:
         with:
           targets: aarch64-linux-android, x86_64-linux-android
 
+      - name: Setup Rust Cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Setup Gradle Cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('android/**/*.gradle*', 'android/**/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
       - name: Install Host Linux build dependencies
         run: |
+          echo "WHISPER_DONT_GENERATE_BINDINGS=1" >> "$GITHUB_ENV"
           sudo apt-get update
           sudo apt-get install -y libasound2-dev
 
@@ -172,26 +236,83 @@ jobs:
           ndk-version: r26d
 
       - name: Install cargo-ndk
-        run: cargo install cargo-ndk
+        run: cargo install cargo-ndk --locked
 
       - name: Build Android Native Libraries and Bindings
         run: bash scripts/build_android_native.sh arm64-v8a x86_64
 
+      - name: Run Android JVM Unit Tests
+        run: |
+          cd android
+          ./gradlew :voicekey-core:test :app:test
+
+      - name: Prepare Release Keystore (if configured)
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [[ -n "${ANDROID_KEYSTORE_BASE64:-}" ]]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > /tmp/voicekey-release.jks
+            echo "ANDROID_KEYSTORE_PATH=/tmp/voicekey-release.jks" >> "$GITHUB_ENV"
+          else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 secret not set; falling back to explicit debug-signed release APK."
+            echo "VOICEKEY_ALLOW_DEBUG_SIGNING=true" >> "$GITHUB_ENV"
+          fi
+
       - name: Package Android AAR and APK
         shell: bash
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          mkdir -p release-dist
+          set -euo pipefail
+          rm -rf release-android && mkdir -p release-android
+          RELEASE_TAG="${{ needs.resolve-tag.outputs.tag }}"
           bash scripts/package_android_aar.sh
           bash scripts/package_android_apk.sh
-          cp target/voicekey-core.aar release-dist/
-          cp target/voicekey-app-release.apk release-dist/
-          cd release-dist
-          sha256sum * > SHA256SUMS-android.txt
+          cp target/voicekey-core.aar "release-android/voicekey-core-${RELEASE_TAG}.aar"
+          cp target/voicekey-app-release.apk "release-android/voicekey-${RELEASE_TAG}-android.apk"
+          ls -la release-android/
 
-      - name: Upload Android Artifacts to GitHub Release
+      - name: Upload Android Staging Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-android
+          path: release-android/*
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [resolve-tag, build-linux, build-windows, build-android]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download All Staged Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-dist
+          merge-multiple: true
+
+      - name: Generate Consolidated SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-dist
+          # Double-check no helper bundler binaries leaked in
+          if ls linuxdeploy* >/dev/null 2>&1; then
+            echo "ERROR: Unexpected linuxdeploy binary found in release-dist" >&2
+            exit 1
+          fi
+          sha256sum * > /tmp/SHA256SUMS.txt
+          mv /tmp/SHA256SUMS.txt ./SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish Release Assets
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ inputs.tag_name || github.ref_name }}
+          tag_name: ${{ needs.resolve-tag.outputs.tag }}
+          name: ${{ needs.resolve-tag.outputs.tag }}
           files: release-dist/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

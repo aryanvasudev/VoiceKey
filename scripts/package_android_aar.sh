@@ -76,8 +76,9 @@ touch "${STAGING_DIR}/R.txt"
 mkdir -p "${STAGING_DIR}/jni"
 for ABI in arm64-v8a x86_64; do
     ABI_LIB="${JNI_LIBS_DIR}/${ABI}/libvoicekey_android_ffi.so"
-    if [[ ! -f "${ABI_LIB}" ]]; then
-        echo "ERROR: Missing native library for ABI ${ABI} at ${ABI_LIB}."
+    LIBCXX="${JNI_LIBS_DIR}/${ABI}/libc++_shared.so"
+    if [[ ! -f "${ABI_LIB}" || ! -f "${LIBCXX}" ]]; then
+        echo "ERROR: Missing native libraries for ABI ${ABI} in ${JNI_LIBS_DIR}/${ABI}."
         echo "Please run ./scripts/build_android_native.sh first."
         exit 1
     fi

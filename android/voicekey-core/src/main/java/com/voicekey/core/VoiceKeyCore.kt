@@ -1,13 +1,18 @@
 package com.voicekey.core
 
 import com.voicekey.core.ffi.*
+import java.io.Closeable
 
 /**
  * Idiomatic Kotlin wrapper for VoiceKey Core speech-to-text and DSP engine.
  */
 class VoiceKeyCore private constructor(
     private val engine: VoiceKeyEngine
-) {
+) : Closeable {
+
+    override fun close() {
+        engine.close()
+    }
 
     /**
      * Transcribe 16kHz mono Float32 audio samples.
@@ -41,6 +46,8 @@ class VoiceKeyCore private constructor(
         channels: Int = 1,
         initialPrompt: String? = null
     ): TranscriptionOutput {
+        require(sampleRate > 0) { "sampleRate must be positive (got $sampleRate)" }
+        require(channels > 0) { "channels must be positive (got $channels)" }
         return engine.transcribePcm16(
             pcmBytes,
             sampleRate.toUInt(),
@@ -84,8 +91,9 @@ class VoiceKeyCore private constructor(
             enableNormalization: Boolean = true,
             enableSpokenPunctuation: Boolean = false
         ): VoiceKeyCore {
+            val clampedThreads = threads.coerceIn(1, 16)
             val config = EngineConfig(
-                threads = threads.toUInt(),
+                threads = clampedThreads.toUInt(),
                 language = language,
                 translate = translate,
                 enableNormalization = enableNormalization,
@@ -139,6 +147,8 @@ class VoiceKeyCore private constructor(
             sampleRate: Int = 16000,
             channels: Int = 1
         ): FloatArray {
+            require(sampleRate > 0) { "sampleRate must be positive (got $sampleRate)" }
+            require(channels > 0) { "channels must be positive (got $channels)" }
             return voicekeyPcm16ToSamples(
                 pcmBytes,
                 sampleRate.toUInt(),
@@ -174,5 +184,23 @@ class VoiceKeyCore private constructor(
         @JvmStatic
         fun applySpokenPunctuation(text: String): String =
             voicekeySpokenPunctuation(text)
+
+        /**
+         * Smart micro-LLM / deterministic rule-based text transformation.
+         * Modes: 0=Auto, 1=Clean, 2=Bullets, 3=Professional, 4=Casual, 5=Code.
+         */
+        @JvmStatic
+        fun transformText(text: String, mode: Int = 0): String =
+            voicekeyTransformText(text, mode)
+
+        /**
+         * Detect whether speech occurred and was followed by silence exceeding `silenceTimeoutMs`.
+         */
+        @JvmStatic
+        fun adaptiveVadCheckSilence(samples: FloatArray, silenceTimeoutMs: Int = 800): Boolean =
+            voicekeyAdaptiveVadCheckSilence(
+                samples.toList(),
+                silenceTimeoutMs.coerceAtLeast(0).toUInt()
+            )
     }
 }

@@ -46,21 +46,46 @@ pub fn read_wav<P: AsRef<Path>>(path: P) -> Result<(Vec<f32>, u32), CoreError> {
     let spec = reader.spec();
     let channels = spec.channels as usize;
     let sample_rate = spec.sample_rate;
+    if channels == 0 || sample_rate == 0 {
+        return Err(CoreError::Audio(format!(
+            "Invalid WAV header: channels={}, sample_rate={}",
+            spec.channels, sample_rate
+        )));
+    }
 
     let interleaved: Vec<f32> = match spec.sample_format {
-        hound::SampleFormat::Float => reader.samples::<f32>().map(|s| s.unwrap_or(0.0)).collect(),
+        hound::SampleFormat::Float => reader
+            .samples::<f32>()
+            .map(|s| {
+                s.map(|val| {
+                    if val.is_finite() {
+                        val.clamp(-1.0, 1.0)
+                    } else {
+                        0.0
+                    }
+                })
+                .map_err(|e| CoreError::Audio(format!("Failed to decode float WAV sample: {e}")))
+            })
+            .collect::<Result<Vec<_>, _>>()?,
         hound::SampleFormat::Int => {
             let max_val = match spec.bits_per_sample {
                 8 => 128.0,
                 16 => 32768.0,
                 24 => 8388608.0,
                 32 => 2147483648.0,
-                _ => 32768.0,
+                other => {
+                    return Err(CoreError::Audio(format!(
+                        "Unsupported WAV integer bit depth: {other}"
+                    )))
+                }
             };
             reader
                 .samples::<i32>()
-                .map(|s| (s.unwrap_or(0) as f32 / max_val).clamp(-1.0, 1.0))
-                .collect()
+                .map(|s| {
+                    s.map(|val| (val as f32 / max_val).clamp(-1.0, 1.0))
+                        .map_err(|e| CoreError::Audio(format!("Failed to decode WAV sample: {e}")))
+                })
+                .collect::<Result<Vec<_>, _>>()?
         }
     };
 

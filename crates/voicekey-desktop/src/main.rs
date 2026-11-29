@@ -7,12 +7,15 @@ mod settings;
 mod state;
 mod tray;
 
+use std::sync::Mutex;
 use tauri::{Emitter, Manager};
 use tracing::{error, info};
 
 use crate::state::spawn_actor;
 use crate::tray::setup_tray;
 use voicekey_core::ipc::{IpcCommand, IpcResponse, IpcServer};
+
+struct ManagedIpcServer(Mutex<Option<IpcServer>>);
 
 fn main() {
     #[cfg(target_os = "linux")]
@@ -43,8 +46,9 @@ fn main() {
     let engine_for_hotkey = engine.clone();
     let engine_for_state = engine.clone();
 
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .manage(engine_for_state)
+        .manage(ManagedIpcServer(Mutex::new(None)))
         .invoke_handler(tauri::generate_handler![
             crate::commands::get_engine_status,
             crate::commands::toggle_dictation,
@@ -63,17 +67,9 @@ fn main() {
             crate::commands::test_llm_connection,
         ])
         .plugin(tauri_plugin_single_instance::init(
-            move |app, _argv, _cwd| {
-                info!("Second instance detected! Focusing application and triggering toggle.");
+            move |_app, _argv, _cwd| {
+                info!("Second instance detected! Triggering dictation toggle.");
                 let engine = engine_for_single_instance.clone();
-                let cur = *engine.subscribe_state().borrow();
-                if let Some(win) = app.get_webview_window("overlay") {
-                    if cur == crate::state::EngineState::Idle {
-                        crate::commands::show_overlay_window(&win);
-                    } else {
-                        let _ = win.hide();
-                    }
-                }
                 tauri::async_runtime::spawn(async move {
                     engine.toggle().await;
                 });
@@ -85,32 +81,21 @@ fn main() {
         ))
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(move |app, _shortcut, event| {
+                .with_handler(move |_app, _shortcut, event| {
                     let settings = crate::settings::load_settings();
                     let is_hold_to_talk = settings.hotkey_mode == "hold_to_talk";
                     let engine = engine_for_hotkey.clone();
-                    let app_handle = app.clone();
 
                     match event.state() {
                         tauri_plugin_global_shortcut::ShortcutState::Pressed => {
                             let cur_state = *engine.subscribe_state().borrow();
                             if is_hold_to_talk {
                                 if cur_state == crate::state::EngineState::Idle {
-                                    if let Some(win) = app_handle.get_webview_window("overlay") {
-                                        crate::commands::show_overlay_window(&win);
-                                    }
                                     tauri::async_runtime::spawn(async move {
                                         engine.start().await;
                                     });
                                 }
                             } else {
-                                if let Some(win) = app_handle.get_webview_window("overlay") {
-                                    if cur_state == crate::state::EngineState::Idle {
-                                        crate::commands::show_overlay_window(&win);
-                                    } else {
-                                        let _ = win.hide();
-                                    }
-                                }
                                 tauri::async_runtime::spawn(async move {
                                     engine.toggle().await;
                                 });
@@ -120,9 +105,6 @@ fn main() {
                             if is_hold_to_talk {
                                 let cur_state = *engine.subscribe_state().borrow();
                                 if cur_state == crate::state::EngineState::Recording {
-                                    if let Some(win) = app_handle.get_webview_window("overlay") {
-                                        let _ = win.hide();
-                                    }
                                     tauri::async_runtime::spawn(async move {
                                         engine.stop().await;
                                     });
@@ -133,6 +115,15 @@ fn main() {
                 })
                 .build(),
         )
+        .on_window_event(|window, event| {
+            // Keep hidden Settings window alive when closed via OS titlebar button.
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "settings" {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
         .setup(move |app| {
             let handle = app.handle();
 
@@ -144,13 +135,16 @@ fn main() {
                 let _ = win.hide();
             }
 
-            // Background watcher to show/hide overlay window automatically on state transitions
+            // Single owner watching state transitions to show/hide overlay consistently
             let app_handle_for_state_watcher = app.handle().clone();
             let mut state_rx = engine_for_setup.subscribe_state();
             tauri::async_runtime::spawn(async move {
                 while state_rx.changed().await.is_ok() {
                     let cur_state = *state_rx.borrow();
-                    let _ = app_handle_for_state_watcher.emit("engine-state-changed", format!("{cur_state:?}").to_lowercase());
+                    let _ = app_handle_for_state_watcher.emit(
+                        "engine-state-changed",
+                        format!("{cur_state:?}").to_lowercase(),
+                    );
                     if let Some(win) = app_handle_for_state_watcher.get_webview_window("overlay") {
                         match cur_state {
                             crate::state::EngineState::Recording => {
@@ -163,7 +157,10 @@ fn main() {
                                     if let Ok(scale) = win.scale_factor() {
                                         let logical_x = pos.x as f64 / scale;
                                         let logical_y = pos.y as f64 / scale;
-                                        if logical_x > 0.0 && logical_y > 0.0 {
+                                        if logical_x.is_finite()
+                                            && logical_y.is_finite()
+                                            && (logical_x != 0.0 || logical_y != 0.0)
+                                        {
                                             let mut settings = crate::settings::load_settings();
                                             settings.overlay_x = Some(logical_x);
                                             settings.overlay_y = Some(logical_y);
@@ -192,63 +189,48 @@ fn main() {
             match std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
                 setup_tray(handle, eng)
             })) {
-                Ok(Ok(_tray)) => info!("VoiceKey System Tray initialized successfully."),
+                Ok(Ok(tray_ctrl)) => {
+                    app.manage(tray_ctrl);
+                    info!("VoiceKey System Tray initialized successfully.");
+                }
                 Ok(Err(e)) => tracing::warn!("Failed to initialize system tray: {e}"),
-                Err(_) => tracing::warn!("System tray unavailable (libayatana-appindicator3 not found). Continuing with floating overlay."),
+                Err(_) => tracing::warn!(
+                    "System tray unavailable (libayatana-appindicator3 not found). Continuing with floating overlay."
+                ),
             }
 
             // Start local IPC Server for CLI and shortcut integration
-            let app_handle_for_ipc = app.handle().clone();
             let engine_ipc = engine_for_ipc.clone();
             match IpcServer::start(move |cmd| {
                 let engine = engine_ipc.clone();
-                let app = app_handle_for_ipc.clone();
                 match cmd {
                     IpcCommand::Toggle => {
-                        let cur_state = *engine_ipc.subscribe_state().borrow();
                         tauri::async_runtime::spawn(async move {
-                            if let Some(win) = app.get_webview_window("overlay") {
-                                if cur_state == crate::state::EngineState::Idle {
-                                    crate::commands::show_overlay_window(&win);
-                                } else {
-                                    let _ = win.hide();
-                                }
-                            }
                             engine.toggle().await;
                         });
                         IpcResponse::Ok
                     }
                     IpcCommand::Start => {
                         tauri::async_runtime::spawn(async move {
-                            if let Some(win) = app.get_webview_window("overlay") {
-                                crate::commands::show_overlay_window(&win);
-                            }
                             engine.start().await;
                         });
                         IpcResponse::Ok
                     }
                     IpcCommand::Stop => {
-                        let app_handle = app.clone();
                         tauri::async_runtime::spawn(async move {
-                            if let Some(win) = app_handle.get_webview_window("overlay") {
-                                let _ = win.hide();
-                            }
                             engine.stop().await;
                         });
                         IpcResponse::Ok
                     }
                     IpcCommand::Cancel => {
-                        let app_handle = app.clone();
                         tauri::async_runtime::spawn(async move {
-                            if let Some(win) = app_handle.get_webview_window("overlay") {
-                                let _ = win.hide();
-                            }
                             engine.cancel().await;
                         });
                         IpcResponse::Ok
                     }
                     IpcCommand::Status => {
-                        IpcResponse::State("running".into())
+                        let s = *engine.subscribe_state().borrow();
+                        IpcResponse::State(format!("{s:?}").to_lowercase())
                     }
                 }
             }) {
@@ -257,7 +239,9 @@ fn main() {
                         "Desktop IPC server listening on: {}",
                         srv.socket_path().display()
                     );
-                    Box::leak(Box::new(srv));
+                    if let Some(managed) = app.try_state::<ManagedIpcServer>() {
+                        *managed.0.lock().unwrap_or_else(|p| p.into_inner()) = Some(srv);
+                    }
                 }
                 Err(e) => {
                     error!("Failed to start desktop IPC server: {e}");
@@ -266,6 +250,14 @@ fn main() {
 
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("Error while running VoiceKey desktop application");
+        .build(tauri::generate_context!())
+        .expect("Error while building VoiceKey desktop application");
+
+    app.run(|app_handle, event| {
+        if let tauri::RunEvent::Exit = event {
+            if let Some(managed) = app_handle.try_state::<ManagedIpcServer>() {
+                let _ = managed.0.lock().unwrap_or_else(|p| p.into_inner()).take();
+            }
+        }
+    });
 }

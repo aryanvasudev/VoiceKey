@@ -101,11 +101,17 @@ impl AdaptiveVad {
 
     /// Calculate frame duration in milliseconds.
     fn frame_ms(&self) -> f32 {
+        if self.config.sample_rate == 0 {
+            return 0.0;
+        }
         (self.config.frame_size as f32 / self.config.sample_rate as f32) * 1000.0
     }
 
     /// Process a single frame of audio samples and return the detected VadEvent.
     pub fn process_frame(&mut self, frame: &[f32]) -> VadEvent {
+        if frame.is_empty() {
+            return VadEvent::Silence;
+        }
         let rms = EnergyVad::calculate_rms(frame);
         let peak = EnergyVad::calculate_peak(frame);
         let frame_ms = self.frame_ms();

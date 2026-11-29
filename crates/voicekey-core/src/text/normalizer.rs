@@ -7,28 +7,21 @@ static WS_AROUND_NEWLINES: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[ \t]*\n[ \t]*").unwrap());
 static INLINE_SPACES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[ \t]+").unwrap());
 static EXCESS_NEWLINES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\n{3,}").unwrap());
+static HALLUCINATION_TOKENS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)(?:\[\s*(?:blank[_\s-]*audio|inaudible|silence|music|applause|laughter|cough)\s*\]|\(\s*(?:blank[_\s-]*audio|inaudible|silence|music|applause|laughter|cough)\s*\)|♪+)",
+    )
+    .unwrap()
+});
 
 /// Clean whitespace, strip hallucinated blank characters, and normalize capitalization.
 pub fn normalize_text(text: &str) -> String {
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return String::new();
-    }
-
-    let lower = trimmed.to_lowercase();
-    let stripped = lower.replace([' ', '_', '-'], "");
-    if stripped.is_empty()
-        || stripped == "[blankaudio]"
-        || stripped == "(blankaudio)"
-        || stripped == "[inaudible]"
-        || stripped == "(inaudible)"
-        || stripped == "[silence]"
-        || stripped == "(silence)"
-        || stripped == "[music]"
-        || stripped == "(music)"
-        || stripped == "[applause]"
-        || stripped == "[laughter]"
-        || stripped == "[cough]"
+    let without_tokens = HALLUCINATION_TOKENS.replace_all(text, "");
+    let trimmed = without_tokens.trim();
+    if trimmed.is_empty()
+        || trimmed
+            .chars()
+            .all(|c| c.is_whitespace() || matches!(c, '.' | ',' | '!' | '?' | ';' | ':'))
     {
         return String::new();
     }

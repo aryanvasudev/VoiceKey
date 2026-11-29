@@ -228,3 +228,47 @@ fn test_cli_stream_command_help() {
     assert!(stdout.contains("--auto-commit"));
     assert!(stdout.contains("--silence-ms"));
 }
+
+#[test]
+fn test_cli_invalid_duration_fails_cleanly() {
+    let bin = get_cli_bin();
+    for bad in ["0", "-1.5", "NaN"] {
+        let output = Command::new(&bin)
+            .args(["record", "--duration", bad])
+            .output()
+            .expect("Failed to execute voicekey-cli record");
+        assert!(
+            !output.status.success(),
+            "Expected failure for duration={bad}"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("positive finite") || stderr.contains("unexpected argument"),
+            "Unexpected stderr for duration={bad}: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn test_cli_unknown_transform_mode_fails() {
+    let bin = get_cli_bin();
+    let output = Command::new(&bin)
+        .args(["transform", "hello", "--mode", "invalid_mode"])
+        .output()
+        .expect("Failed to execute voicekey-cli transform");
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("Unknown transform mode"));
+}
+
+#[test]
+fn test_cli_no_spoken_punct_flag_in_help() {
+    let bin = get_cli_bin();
+    let output = Command::new(&bin)
+        .args(["transcribe", "--help"])
+        .output()
+        .expect("Failed to run transcribe --help");
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("--no-spoken-punct"));
+}

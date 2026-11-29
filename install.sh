@@ -189,13 +189,12 @@ if [[ "$CLI_ONLY" == false ]]; then
     sed -i "s|Exec=voicekey-cli toggle|Exec=${BIN_DIR}/voicekey-cli toggle|g" "${APP_DIR}/voicekey.desktop"
     update-desktop-database "$APP_DIR" 2>/dev/null || true
     log_success "Desktop launcher installed in application menu: VoiceKey"
-fi
 
-# 5. Systemd User Service Setup
-log_step "5/5 Configuring systemd user service..."
-if command -v systemctl >/dev/null 2>&1; then
-    mkdir -p "$SERVICE_DIR"
-    cat << EOF > "${SERVICE_DIR}/voicekey.service"
+    # 5. Systemd User Service Setup (Desktop daemon only)
+    log_step "5/5 Configuring systemd user service..."
+    if command -v systemctl >/dev/null 2>&1; then
+        mkdir -p "$SERVICE_DIR"
+        cat << EOF > "${SERVICE_DIR}/voicekey.service"
 [Unit]
 Description=VoiceKey Voice Dictation Background Daemon
 After=graphical-session.target sound.target pipewire.service
@@ -210,9 +209,12 @@ RestartSec=3
 [Install]
 WantedBy=graphical-session.target
 EOF
-    systemctl --user daemon-reload 2>/dev/null || true
-    log_success "Systemd user service installed: ~/.config/systemd/user/voicekey.service"
-    log_info "To enable autostart on login: systemctl --user enable voicekey"
+        systemctl --user daemon-reload 2>/dev/null || true
+        log_success "Systemd user service installed: ~/.config/systemd/user/voicekey.service"
+        log_info "To enable autostart on login: systemctl --user enable voicekey"
+    fi
+else
+    log_step "4/5 Skipping desktop launcher and systemd GUI service (--cli-only)."
 fi
 
 # Make sure PATH has ~/.local/bin

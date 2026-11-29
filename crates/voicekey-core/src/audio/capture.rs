@@ -1,12 +1,17 @@
 //! Cross-platform audio capture using `cpal` with dynamic device selection and resampling.
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{Device, Host, Sample, SampleFormat, Stream, SupportedStreamConfig};
+use cpal::{Device, Host, Sample, SampleFormat, Stream, SupportedStreamConfig, I24, U24};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
-use crate::audio::{downmix_to_mono, AudioResampler, PreRollBuffer};
+use crate::audio::{AudioResampler, PreRollBuffer, StreamingResampler};
 use crate::error::CoreError;
+
+const MAX_RECORDING_SECS: usize = 600;
+
+#[cfg(target_os = "linux")]
+static UNMUTE_RUNNING: AtomicBool = AtomicBool::new(false);
 
 /// Information about a detected audio input device.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,19 +40,101 @@ pub fn is_dummy_or_null_device(name: &str) -> bool {
 /// Ensure Linux audio input is unmuted when recording begins.
 #[cfg(target_os = "linux")]
 pub fn ensure_microphone_unmuted() {
-    let _ = std::process::Command::new("wpctl")
+    if let Ok(status) = std::process::Command::new("wpctl")
         .args(["set-mute", "@DEFAULT_AUDIO_SOURCE@", "0"])
-        .output();
-    let _ = std::process::Command::new("pactl")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+    {
+        if status.success() {
+            return;
+        }
+    }
+    if let Ok(status) = std::process::Command::new("pactl")
         .args(["set-source-mute", "@DEFAULT_SOURCE@", "0"])
-        .output();
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+    {
+        if status.success() {
+            return;
+        }
+    }
     let _ = std::process::Command::new("amixer")
         .args(["sset", "Capture", "cap"])
-        .output();
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
 }
 
 #[cfg(not(target_os = "linux"))]
 pub fn ensure_microphone_unmuted() {}
+
+#[cfg(target_os = "linux")]
+fn spawn_unmute_async() {
+    if UNMUTE_RUNNING
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_ok()
+    {
+        std::thread::spawn(|| {
+            ensure_microphone_unmuted();
+            UNMUTE_RUNNING.store(false, Ordering::SeqCst);
+        });
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn spawn_unmute_async() {}
+
+#[cfg(target_os = "linux")]
+fn pick_preferred_linux_device(devs: &[Device]) -> Option<Device> {
+    // 1. Prefer PipeWire Sound Server if present.
+    for d in devs {
+        let name = get_device_name(d);
+        let lower = name.to_lowercase();
+        if lower.contains("pipewire") && !is_dummy_or_null_device(&name) {
+            tracing::info!("Using PipeWire sound server input: {}", name);
+            return Some(d.clone());
+        }
+    }
+
+    // 2. Prefer exact "default" or PulseAudio over "sysdefault".
+    for d in devs {
+        let name = get_device_name(d);
+        let lower = name.to_lowercase();
+        let is_exact_default = lower == "default"
+            || lower.starts_with("default ")
+            || lower.starts_with("default:")
+            || lower == "pulse"
+            || lower.starts_with("pulse ");
+        if is_exact_default && !is_dummy_or_null_device(&name) {
+            tracing::info!("Using default ALSA / Pulse input: {}", name);
+            return Some(d.clone());
+        }
+    }
+
+    // 3. Any pulse/default alias if no exact match existed.
+    for d in devs {
+        let name = get_device_name(d);
+        let lower = name.to_lowercase();
+        if (lower.contains("default") || lower.contains("pulse")) && !is_dummy_or_null_device(&name)
+        {
+            tracing::info!("Using fallback ALSA / Pulse input: {}", name);
+            return Some(d.clone());
+        }
+    }
+
+    // 4. Any non-null device.
+    for d in devs {
+        let name = get_device_name(d);
+        if !is_dummy_or_null_device(&name) {
+            tracing::info!("Using audio input device: {}", name);
+            return Some(d.clone());
+        }
+    }
+
+    None
+}
 
 /// Intelligently resolve the audio input device to use.
 ///
@@ -71,40 +158,10 @@ pub fn resolve_input_device(host: &Host, device_name: Option<&str>) -> Result<De
     }
 
     #[cfg(target_os = "linux")]
-    {
-        if let Ok(devices) = host.input_devices() {
-            let devs: Vec<Device> = devices.collect();
-
-            // 1. Prefer PipeWire Sound Server if present
-            for d in &devs {
-                let name = get_device_name(d);
-                let lower = name.to_lowercase();
-                if lower.contains("pipewire") && !is_dummy_or_null_device(&name) {
-                    tracing::info!("Using PipeWire sound server input: {}", name);
-                    return Ok(d.clone());
-                }
-            }
-
-            // 2. Prefer Default ALSA / Media Server / Pulse if present
-            for d in &devs {
-                let name = get_device_name(d);
-                let lower = name.to_lowercase();
-                if (lower.contains("default") || lower.contains("pulse"))
-                    && !is_dummy_or_null_device(&name)
-                {
-                    tracing::info!("Using default ALSA / Pulse input: {}", name);
-                    return Ok(d.clone());
-                }
-            }
-
-            // 3. Any non-null device
-            for d in &devs {
-                let name = get_device_name(d);
-                if !is_dummy_or_null_device(&name) {
-                    tracing::info!("Using audio input device: {}", name);
-                    return Ok(d.clone());
-                }
-            }
+    if let Ok(devices) = host.input_devices() {
+        let devs: Vec<Device> = devices.collect();
+        if let Some(dev) = pick_preferred_linux_device(&devs) {
+            return Ok(dev);
         }
     }
 
@@ -126,16 +183,26 @@ impl AudioCaptureManager {
 
     /// List all available audio input devices (excluding dummy/null devices).
     pub fn list_input_devices(&self) -> Result<Vec<AudioDeviceInfo>, CoreError> {
-        let default_device = resolve_input_device(&self.host, None).ok();
-        let default_name = default_device.as_ref().map(get_device_name);
-
-        let devices = self
+        let devs: Vec<Device> = self
             .host
             .input_devices()
-            .map_err(|e| CoreError::Audio(format!("Failed to query input devices: {e}")))?;
+            .map_err(|e| CoreError::Audio(format!("Failed to query input devices: {e}")))?
+            .collect();
+
+        #[cfg(target_os = "linux")]
+        let default_name = pick_preferred_linux_device(&devs)
+            .or_else(|| self.host.default_input_device())
+            .as_ref()
+            .map(get_device_name);
+        #[cfg(not(target_os = "linux"))]
+        let default_name = self
+            .host
+            .default_input_device()
+            .as_ref()
+            .map(get_device_name);
 
         let mut list = Vec::new();
-        for dev in devices {
+        for dev in devs {
             let name = get_device_name(&dev);
             if is_dummy_or_null_device(&name) {
                 continue;
@@ -143,7 +210,10 @@ impl AudioCaptureManager {
             let is_default = default_name.as_deref() == Some(&name);
             let (channels, default_sample_rate) = match dev.default_input_config() {
                 Ok(cfg) => (cfg.channels(), cfg.sample_rate()),
-                Err(_) => (1, 16000),
+                Err(e) => {
+                    tracing::debug!("Failed to inspect default config for '{}': {e}", name);
+                    (0, 0)
+                }
             };
             list.push(AudioDeviceInfo {
                 name,
@@ -166,7 +236,7 @@ impl AudioCaptureManager {
         let name = get_device_name(&dev);
         let (channels, default_sample_rate) = match dev.default_input_config() {
             Ok(cfg) => (cfg.channels(), cfg.sample_rate()),
-            Err(_) => (1, 16000),
+            Err(_) => (0, 0),
         };
 
         Ok(Some(AudioDeviceInfo {
@@ -211,12 +281,15 @@ impl Default for AudioRecorderConfig {
 pub struct AudioRecorder {
     config: AudioRecorderConfig,
     is_recording: Arc<AtomicBool>,
+    stream_error: Arc<AtomicBool>,
     rms_bits: Arc<AtomicU32>,
     peak_bits: Arc<AtomicU32>,
     captured_samples: Arc<Mutex<Vec<f32>>>,
     pre_roll_buffer: Arc<Mutex<PreRollBuffer>>,
     stream: Option<Stream>,
     active_sample_rate: u32,
+    consumed_raw_samples: usize,
+    streaming_resampler: Option<StreamingResampler>,
 }
 
 impl AudioRecorder {
@@ -229,12 +302,15 @@ impl AudioRecorder {
         Self {
             config,
             is_recording: Arc::new(AtomicBool::new(false)),
+            stream_error: Arc::new(AtomicBool::new(false)),
             rms_bits: Arc::new(AtomicU32::new(0)),
             peak_bits: Arc::new(AtomicU32::new(0)),
             captured_samples: Arc::new(Mutex::new(Vec::new())),
             pre_roll_buffer,
             stream: None,
             active_sample_rate: 16000,
+            consumed_raw_samples: 0,
+            streaming_resampler: None,
         }
     }
 
@@ -244,7 +320,15 @@ impl AudioRecorder {
             return Ok(());
         }
 
-        ensure_microphone_unmuted();
+        let explicit_device = self
+            .config
+            .device_name
+            .as_deref()
+            .map(str::trim)
+            .is_some_and(|s| !s.is_empty() && s != "System Default");
+        if !explicit_device {
+            spawn_unmute_async();
+        }
 
         let host = cpal::default_host();
         let device = resolve_input_device(&host, self.config.device_name.as_deref())?;
@@ -254,65 +338,76 @@ impl AudioRecorder {
             .map_err(|e| CoreError::Audio(format!("Failed to get default input config: {e}")))?;
 
         let sample_rate = stream_config.sample_rate();
-        let channels = stream_config.channels() as usize;
-        self.active_sample_rate = sample_rate;
+        let channels = stream_config.channels().max(1) as usize;
+        let max_samples = (sample_rate as usize)
+            .saturating_mul(MAX_RECORDING_SECS)
+            .max(16_000 * MAX_RECORDING_SECS);
+        let streaming_resampler =
+            StreamingResampler::new(sample_rate, self.config.target_sample_rate)?;
 
-        // Reset buffers
+        self.active_sample_rate = sample_rate;
+        self.consumed_raw_samples = 0;
+        self.streaming_resampler = Some(streaming_resampler);
+        self.stream_error.store(false, Ordering::SeqCst);
+
+        // Reset buffers cleanly.
         {
-            let mut buf = self.captured_samples.lock().unwrap();
+            let mut buf = self
+                .captured_samples
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
             buf.clear();
         }
         {
-            let mut pre = self.pre_roll_buffer.lock().unwrap();
+            let mut pre = self
+                .pre_roll_buffer
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
             *pre = PreRollBuffer::new(sample_rate, self.config.pre_roll_ms);
         }
-
-        self.is_recording.store(true, Ordering::SeqCst);
 
         let is_rec = Arc::clone(&self.is_recording);
         let captured = Arc::clone(&self.captured_samples);
         let pre_roll = Arc::clone(&self.pre_roll_buffer);
         let rms_bits = Arc::clone(&self.rms_bits);
         let peak_bits = Arc::clone(&self.peak_bits);
+        let stream_err_flag = Arc::clone(&self.stream_error);
 
-        let err_fn = |err| {
+        let err_fn = move |err| {
             tracing::error!("Audio stream error: {err}");
+            stream_err_flag.store(true, Ordering::SeqCst);
         };
 
+        macro_rules! build_for {
+            ($sample_ty:ty) => {
+                Self::build_stream::<$sample_ty>(
+                    &device,
+                    &stream_config,
+                    channels,
+                    max_samples,
+                    is_rec,
+                    captured,
+                    pre_roll,
+                    rms_bits,
+                    peak_bits,
+                    err_fn,
+                )?
+            };
+        }
+
         let stream = match stream_config.sample_format() {
-            SampleFormat::F32 => Self::build_stream::<f32>(
-                &device,
-                &stream_config,
-                channels,
-                is_rec,
-                captured,
-                pre_roll,
-                rms_bits,
-                peak_bits,
-                err_fn,
-            )?,
-            SampleFormat::I16 => Self::build_stream::<i16>(
-                &device,
-                &stream_config,
-                channels,
-                is_rec,
-                captured,
-                pre_roll,
-                rms_bits,
-                peak_bits,
-                err_fn,
-            )?,
-            SampleFormat::U16 => Self::build_stream::<u16>(
-                &device,
-                &stream_config,
-                channels,
-                is_rec,
-                captured,
-                pre_roll,
-                rms_bits,
-                peak_bits,
-                err_fn,
-            )?,
+            SampleFormat::F32 => build_for!(f32),
+            SampleFormat::F64 => build_for!(f64),
+            SampleFormat::I8 => build_for!(i8),
+            SampleFormat::I16 => build_for!(i16),
+            SampleFormat::I24 => build_for!(I24),
+            SampleFormat::I32 => build_for!(i32),
+            SampleFormat::I64 => build_for!(i64),
+            SampleFormat::U8 => build_for!(u8),
+            SampleFormat::U16 => build_for!(u16),
+            SampleFormat::U24 => build_for!(U24),
+            SampleFormat::U32 => build_for!(u32),
+            SampleFormat::U64 => build_for!(u64),
             other => {
                 return Err(CoreError::Audio(format!(
                     "Unsupported audio sample format: {other:?}"
@@ -320,9 +415,15 @@ impl AudioRecorder {
             }
         };
 
-        stream
-            .play()
-            .map_err(|e| CoreError::Audio(format!("Failed to play audio stream: {e}")))?;
+        self.is_recording.store(true, Ordering::SeqCst);
+        if let Err(e) = stream.play() {
+            self.is_recording.store(false, Ordering::SeqCst);
+            self.streaming_resampler = None;
+            drop(stream);
+            return Err(CoreError::Audio(format!(
+                "Failed to play audio stream: {e}"
+            )));
+        }
 
         self.stream = Some(stream);
         Ok(())
@@ -333,6 +434,7 @@ impl AudioRecorder {
         device: &Device,
         config: &SupportedStreamConfig,
         channels: usize,
+        max_samples: usize,
         is_rec: Arc<AtomicBool>,
         captured: Arc<Mutex<Vec<f32>>>,
         pre_roll: Arc<Mutex<PreRollBuffer>>,
@@ -348,22 +450,36 @@ impl AudioRecorder {
             .build_input_stream(
                 config.config(),
                 move |data: &[T], _: &cpal::InputCallbackInfo| {
-                    // Convert raw samples to f32
-                    let float_samples: Vec<f32> =
-                        data.iter().map(|&s| f32::from_sample(s)).collect();
-
-                    // Downmix interleaved multi-channel to mono
-                    let mono_samples = if channels > 1 {
-                        downmix_to_mono(&float_samples, channels)
+                    let mono_samples: Vec<f32> = if channels <= 1 {
+                        data.iter()
+                            .map(|&s| {
+                                let v = f32::from_sample(s);
+                                if v.is_finite() {
+                                    v.clamp(-1.0, 1.0)
+                                } else {
+                                    0.0
+                                }
+                            })
+                            .collect()
                     } else {
-                        float_samples
+                        let inv = 1.0 / channels as f32;
+                        data.chunks_exact(channels)
+                            .map(|frame| {
+                                let sum: f32 = frame.iter().map(|&s| f32::from_sample(s)).sum();
+                                let v = sum * inv;
+                                if v.is_finite() {
+                                    v.clamp(-1.0, 1.0)
+                                } else {
+                                    0.0
+                                }
+                            })
+                            .collect()
                     };
 
                     if mono_samples.is_empty() {
                         return;
                     }
 
-                    // Compute RMS and peak for level monitoring
                     let mut sum_sq = 0.0f32;
                     let mut peak = 0.0f32;
                     for &s in &mono_samples {
@@ -379,15 +495,16 @@ impl AudioRecorder {
                     peak_bits.store(peak.to_bits(), Ordering::Relaxed);
 
                     if is_rec.load(Ordering::Relaxed) {
-                        // Append to recording buffer
                         if let Ok(mut buf) = captured.lock() {
-                            buf.extend_from_slice(&mono_samples);
+                            let remaining = max_samples.saturating_sub(buf.len());
+                            if remaining > 0 {
+                                buf.extend_from_slice(
+                                    &mono_samples[..remaining.min(mono_samples.len())],
+                                );
+                            }
                         }
-                    } else {
-                        // Maintain circular pre-roll buffer while idling
-                        if let Ok(mut pre) = pre_roll.lock() {
-                            pre.push_samples(&mono_samples);
-                        }
+                    } else if let Ok(mut pre) = pre_roll.lock() {
+                        pre.push_samples(&mono_samples);
                     }
                 },
                 err_fn,
@@ -398,36 +515,111 @@ impl AudioRecorder {
         Ok(stream)
     }
 
-    /// Stop recording and return accumulated 16,000 Hz mono audio samples.
-    pub fn stop(&mut self) -> Result<Vec<f32>, CoreError> {
-        self.is_recording.store(false, Ordering::SeqCst);
+    /// Incrementally drain newly captured samples since the last call, resampled to `target_sample_rate`.
+    pub fn drain_new_samples_16k(&mut self) -> Result<Vec<f32>, CoreError> {
+        let new_raw = {
+            let buf = self
+                .captured_samples
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            if buf.len() <= self.consumed_raw_samples {
+                return Ok(Vec::new());
+            }
+            let slice = buf[self.consumed_raw_samples..].to_vec();
+            self.consumed_raw_samples = buf.len();
+            slice
+        };
 
+        if let Some(resampler) = self.streaming_resampler.as_mut() {
+            resampler.process_chunk(&new_raw)
+        } else if self.active_sample_rate != self.config.target_sample_rate {
+            let resampler =
+                AudioResampler::new(self.active_sample_rate, self.config.target_sample_rate)?;
+            resampler.resample(&new_raw)
+        } else {
+            Ok(new_raw)
+        }
+    }
+
+    /// Flush any remaining tail samples buffered inside the streaming resampler.
+    pub fn finish_streaming_resample(&mut self) -> Result<Vec<f32>, CoreError> {
+        if let Some(resampler) = self.streaming_resampler.as_mut() {
+            resampler.finish()
+        } else {
+            Ok(Vec::new())
+        }
+    }
+
+    /// Stop an active streaming capture and return only the remaining unconsumed tail resampled to `target_sample_rate`.
+    pub fn stop_streaming_tail_16k(&mut self) -> Result<Vec<f32>, CoreError> {
         if let Some(stream) = self.stream.take() {
             let _ = stream.pause();
+            drop(stream);
         }
+        self.is_recording.store(false, Ordering::SeqCst);
+
+        let mut remaining = self.drain_new_samples_16k()?;
+        let flushed = self.finish_streaming_resample()?;
+        remaining.extend(flushed);
+
+        self.consumed_raw_samples = 0;
+        self.streaming_resampler = None;
+        {
+            let mut buf = self
+                .captured_samples
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            buf.clear();
+        }
+        {
+            let mut pre = self
+                .pre_roll_buffer
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            pre.clear();
+        }
+        self.rms_bits.store(0, Ordering::Relaxed);
+        self.peak_bits.store(0, Ordering::Relaxed);
+
+        Ok(remaining)
+    }
+
+    /// Stop recording and return accumulated 16,000 Hz mono audio samples.
+    pub fn stop(&mut self) -> Result<Vec<f32>, CoreError> {
+        // Pause and drop the audio stream before flipping is_recording so tail
+        // callbacks cannot pollute the pre-roll buffer for the next session.
+        if let Some(stream) = self.stream.take() {
+            let _ = stream.pause();
+            drop(stream);
+        }
+        self.is_recording.store(false, Ordering::SeqCst);
+        self.consumed_raw_samples = 0;
+        self.streaming_resampler = None;
 
         let mut raw_recorded = {
-            let mut buf = self.captured_samples.lock().unwrap();
-            let data = buf.clone();
-            buf.clear();
-            data
+            let mut buf = self
+                .captured_samples
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            std::mem::take(&mut *buf)
         };
 
         let pre_roll_samples = {
-            let mut pre = self.pre_roll_buffer.lock().unwrap();
+            let mut pre = self
+                .pre_roll_buffer
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
             let samples = pre.get_pre_roll();
             pre.clear();
             samples
         };
 
-        // Prepend pre-roll buffer
         if !pre_roll_samples.is_empty() {
             let mut combined = pre_roll_samples;
             combined.append(&mut raw_recorded);
             raw_recorded = combined;
         }
 
-        // Resample to target 16,000 Hz if recorded at different sample rate
         let final_16k = if self.active_sample_rate != self.config.target_sample_rate {
             let resampler =
                 AudioResampler::new(self.active_sample_rate, self.config.target_sample_rate)?;
@@ -445,12 +637,18 @@ impl AudioRecorder {
     /// Peek or clone the currently accumulated 16,000 Hz mono audio samples without stopping the stream.
     pub fn peek_samples(&self) -> Result<Vec<f32>, CoreError> {
         let raw = {
-            let buf = self.captured_samples.lock().unwrap();
+            let buf = self
+                .captured_samples
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
             buf.clone()
         };
 
         let pre = {
-            let pre_buf = self.pre_roll_buffer.lock().unwrap();
+            let pre_buf = self
+                .pre_roll_buffer
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
             pre_buf.get_pre_roll()
         };
 
@@ -476,6 +674,11 @@ impl AudioRecorder {
     /// Check if currently recording.
     pub fn is_recording(&self) -> bool {
         self.is_recording.load(Ordering::SeqCst)
+    }
+
+    /// Whether the underlying audio stream reported a runtime error.
+    pub fn has_stream_error(&self) -> bool {
+        self.stream_error.load(Ordering::SeqCst)
     }
 
     /// Configured target sample rate.

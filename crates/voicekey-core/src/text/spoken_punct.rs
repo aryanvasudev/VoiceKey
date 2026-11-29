@@ -51,28 +51,32 @@ static PUNCT_RULES: LazyLock<Vec<PunctRule>> = LazyLock::new(|| {
             replacement: "!",
         },
         PunctRule {
-            pattern: Regex::new(r"(?i)\s+\bcolon\b").unwrap(),
+            pattern: Regex::new(r"(?i)\s*\bcolon\b").unwrap(),
             replacement: ":",
         },
         PunctRule {
-            pattern: Regex::new(r"(?i)\s+\bsemicolon\b").unwrap(),
+            pattern: Regex::new(r"(?i)\s*\bsemicolon\b").unwrap(),
             replacement: ";",
         },
         PunctRule {
-            pattern: Regex::new(r"(?i)\s+\b(hyphen|dash)\b").unwrap(),
+            pattern: Regex::new(r"(?i)\s*\b(hyphen|dash)\b\s*").unwrap(),
             replacement: "-",
         },
     ]
 });
 
+// Insert a space when whitespace preceded punctuation attached to a following word:
+// e.g. "two .three :four ;five" -> "two. three: four; five", without splitting "3.14" or "10:30".
+static SPACED_PUNCT_BEFORE_WORD: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[ \t]+([,.:;?!])([\p{L}0-9])").unwrap());
 static SPACES_BEFORE_PUNCT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\s+([,.:;?!])").unwrap());
-static SPACE_AFTER_PUNCT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"([,.:;?!])([A-Za-z0-9])").unwrap());
+    LazyLock::new(|| Regex::new(r"[ \t]+([,.:;?!])").unwrap());
+static SPACE_AFTER_COMMA_LIKE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"([,;?!])(\p{L})").unwrap());
 static WS_AROUND_NEWLINES: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[ \t]*\n[ \t]*").unwrap());
 static CAPITALIZE_AFTER_PUNCT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"([.!?\n]\s*)([a-z])").unwrap());
+    LazyLock::new(|| Regex::new(r"((?:[.!?]\s+|\n\s*))(\p{Ll})").unwrap());
 
 /// Transform explicitly spoken punctuation commands into punctuation symbols.
 pub fn apply_spoken_punctuation(text: &str) -> String {
@@ -88,16 +92,23 @@ pub fn apply_spoken_punctuation(text: &str) -> String {
             .into_owned();
     }
 
-    // Clean up spaces before punctuation: "word ," -> "word,"
+    // Repair "word .next" -> "word. next" while leaving "3.14", "10:30", and "main.rs" intact.
+    result = SPACED_PUNCT_BEFORE_WORD
+        .replace_all(&result, "$1 $2")
+        .into_owned();
+
+    // Clean up inline spaces before punctuation: "word ," -> "word," (preserve newlines).
     result = SPACES_BEFORE_PUNCT.replace_all(&result, "$1").into_owned();
 
-    // Ensure space after punctuation if followed by alphanumeric: "word,next" -> "word, next"
-    result = SPACE_AFTER_PUNCT.replace_all(&result, "$1 $2").into_owned();
+    // Ensure space after comma/semicolon/?/! before letters: "word,next" -> "word, next".
+    result = SPACE_AFTER_COMMA_LIKE
+        .replace_all(&result, "$1 $2")
+        .into_owned();
 
-    // Clean up whitespace around newlines
+    // Clean up whitespace around newlines.
     result = WS_AROUND_NEWLINES.replace_all(&result, "\n").into_owned();
 
-    // Capitalize first letter after period, exclamation mark, question mark, or newline
+    // Capitalize first letter after period, exclamation mark, question mark, or newline.
     result = CAPITALIZE_AFTER_PUNCT
         .replace_all(&result, |caps: &regex::Captures| {
             let prefix = &caps[1];
@@ -139,5 +150,22 @@ mod tests {
         let input = "one , two .three :four ;five -six";
         let out = apply_spoken_punctuation(input);
         assert_eq!(out, "one, two. Three: four; five -six");
+    }
+
+    #[test]
+    fn test_preserves_decimals_times_versions_urls_and_hyphen() {
+        assert_eq!(
+            apply_spoken_punctuation("version v0.2.2 at 10:30 costs 3.14 on main.rs"),
+            "version v0.2.2 at 10:30 costs 3.14 on main.rs"
+        );
+        assert_eq!(
+            apply_spoken_punctuation("https://example.com/a.html"),
+            "https://example.com/a.html"
+        );
+        assert_eq!(
+            apply_spoken_punctuation("well hyphen known next dash item"),
+            "well-known next-item"
+        );
+        assert_eq!(apply_spoken_punctuation("hola. mañana"), "hola. Mañana");
     }
 }

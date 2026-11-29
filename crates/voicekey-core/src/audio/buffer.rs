@@ -20,7 +20,6 @@ impl PreRollBuffer {
     /// For example: 16000 Hz with 200ms results in a capacity of 3,200 samples.
     pub fn new(sample_rate: u32, duration_ms: u32) -> Self {
         let capacity = ((sample_rate as f64 * duration_ms as f64) / 1000.0).round() as usize;
-        let capacity = capacity.max(1);
         Self {
             capacity,
             sample_rate,
@@ -32,6 +31,9 @@ impl PreRollBuffer {
 
     /// Push a slice of mono audio samples into the circular buffer.
     pub fn push_samples(&mut self, samples: &[f32]) {
+        if self.capacity == 0 {
+            return;
+        }
         for &sample in samples {
             self.buffer[self.write_pos] = sample;
             self.write_pos = (self.write_pos + 1) % self.capacity;
@@ -126,6 +128,15 @@ mod tests {
         assert_eq!(buf.len(), 100);
         buf.clear();
         assert_eq!(buf.len(), 0);
+        assert!(buf.get_pre_roll().is_empty());
+    }
+
+    #[test]
+    fn test_zero_duration_capacity() {
+        let mut buf = PreRollBuffer::new(16000, 0);
+        assert_eq!(buf.capacity(), 0);
+        buf.push_samples(&[1.0, 2.0]);
+        assert!(buf.is_empty());
         assert!(buf.get_pre_roll().is_empty());
     }
 }

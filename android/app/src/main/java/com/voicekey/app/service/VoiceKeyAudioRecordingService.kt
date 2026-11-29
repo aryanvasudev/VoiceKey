@@ -18,6 +18,8 @@ import com.voicekey.app.R
  */
 class VoiceKeyAudioRecordingService : Service() {
 
+    private var isForegroundActive = false
+
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
@@ -25,23 +27,26 @@ class VoiceKeyAudioRecordingService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action ?: ACTION_START
+        val notification = buildForegroundNotification()
+
+        if (!isForegroundActive) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+            isForegroundActive = true
+        }
 
         if (action == ACTION_STOP) {
             stopForeground(STOP_FOREGROUND_REMOVE)
+            isForegroundActive = false
             stopSelf()
             return START_NOT_STICKY
-        }
-
-        val notification = buildForegroundNotification()
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
         }
 
         return START_NOT_STICKY
@@ -50,7 +55,10 @@ class VoiceKeyAudioRecordingService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        if (isForegroundActive) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            isForegroundActive = false
+        }
         super.onDestroy()
     }
 
@@ -107,10 +115,10 @@ class VoiceKeyAudioRecordingService : Service() {
          */
         @JvmStatic
         fun stop(context: Context) {
-            val intent = Intent(context, VoiceKeyAudioRecordingService::class.java).apply {
-                action = ACTION_STOP
+            try {
+                context.stopService(Intent(context, VoiceKeyAudioRecordingService::class.java))
+            } catch (_: Exception) {
             }
-            context.startService(intent)
         }
     }
 }

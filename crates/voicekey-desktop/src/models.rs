@@ -3,11 +3,26 @@
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 use tracing::{error, info};
+
+static ACTIVE_DOWNLOADS: LazyLock<Mutex<HashSet<String>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
+
+struct DownloadLockGuard(String);
+impl Drop for DownloadLockGuard {
+    fn drop(&mut self) {
+        if let Ok(mut active) = ACTIVE_DOWNLOADS.lock() {
+            active.remove(&self.0);
+        }
+    }
+}
 
 /// Specification of an official GGML Whisper model preset.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -99,7 +114,7 @@ pub fn get_models_dir() -> PathBuf {
     if let Some(data_dir) = dirs::data_dir() {
         return data_dir.join("voicekey").join("models");
     }
-    PathBuf::from("/tmp/voicekey/models")
+    std::env::temp_dir().join("voicekey").join("models")
 }
 
 /// Check if a model file exists on disk and return its size in MB.
@@ -108,7 +123,6 @@ pub fn check_model_on_disk(filename: &str) -> Option<(PathBuf, f64)> {
     if let Some(c) = dirs::cache_dir() {
         search_dirs.push(c.join("voicekey").join("models"));
     }
-    search_dirs.push(PathBuf::from("/tmp/voicekey/models"));
 
     for dir in search_dirs {
         let p = dir.join(filename);
@@ -157,6 +171,14 @@ pub async fn download_model_with_progress(
     app: AppHandle,
     model_id: String,
 ) -> Result<PathBuf, String> {
+    {
+        let mut active = ACTIVE_DOWNLOADS.lock().unwrap_or_else(|p| p.into_inner());
+        if !active.insert(model_id.clone()) {
+            return Err(format!("Download already in progress for '{}'", model_id));
+        }
+    }
+    let _guard = DownloadLockGuard(model_id.clone());
+
     let presets = get_available_presets();
     let preset = presets
         .into_iter()
@@ -177,6 +199,8 @@ pub async fn download_model_with_progress(
     info!("Starting download of {} from {}", preset.name, preset.url);
 
     let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(15))
+        .read_timeout(Duration::from_secs(60))
         .build()
         .map_err(|e| format!("Failed to build HTTP client: {e}"))?;
 
@@ -193,7 +217,10 @@ pub async fn download_model_with_progress(
         ));
     }
 
-    let total_size = response.content_length().unwrap_or(preset.size_bytes);
+    let total_size = response
+        .content_length()
+        .unwrap_or(preset.size_bytes)
+        .max(1);
 
     let mut file = File::create(&temp_path).map_err(|e| {
         format!(
@@ -205,6 +232,8 @@ pub async fn download_model_with_progress(
     let mut stream = response.bytes_stream();
     let mut downloaded: u64 = 0;
     let mut hasher = Sha256::new();
+    let mut last_emit_at = Instant::now();
+    let mut last_emit_pct: i32 = -1;
 
     let _ = app.emit(
         "model_download_progress",
@@ -253,17 +282,22 @@ pub async fn download_model_with_progress(
         hasher.update(&chunk);
         downloaded += chunk.len() as u64;
 
-        let percentage = (downloaded as f32 / total_size as f32) * 100.0;
-        let _ = app.emit(
-            "model_download_progress",
-            ModelDownloadProgress {
-                model_id: preset.id.clone(),
-                downloaded_bytes: downloaded,
-                total_bytes: total_size,
-                percentage,
-                status: "downloading".into(),
-            },
-        );
+        let percentage = ((downloaded as f32 / total_size as f32) * 100.0).min(100.0);
+        let pct_bucket = percentage as i32;
+        if pct_bucket > last_emit_pct || last_emit_at.elapsed() >= Duration::from_millis(100) {
+            last_emit_pct = pct_bucket;
+            last_emit_at = Instant::now();
+            let _ = app.emit(
+                "model_download_progress",
+                ModelDownloadProgress {
+                    model_id: preset.id.clone(),
+                    downloaded_bytes: downloaded,
+                    total_bytes: total_size,
+                    percentage,
+                    status: "downloading".into(),
+                },
+            );
+        }
     }
 
     if let Err(e) = file.flush() {

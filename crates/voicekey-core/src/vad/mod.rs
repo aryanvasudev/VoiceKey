@@ -21,7 +21,7 @@ pub struct VadConfig {
 impl Default for VadConfig {
     fn default() -> Self {
         Self {
-            energy_threshold: 0.0002,
+            energy_threshold: 0.002,
             frame_size: 512,
             padding_frames: 3,
         }
@@ -67,13 +67,12 @@ impl EnergyVad {
         }
 
         let rms = Self::calculate_rms(samples);
-        let peak = Self::calculate_peak(samples);
-        if rms >= self.config.energy_threshold || peak >= 0.001 {
+        if rms >= self.config.energy_threshold {
             return true;
         }
 
-        // Check if any frame exceeds the energy threshold
-        for chunk in samples.chunks(self.config.frame_size) {
+        let frame_size = self.config.frame_size.max(1);
+        for chunk in samples.chunks(frame_size) {
             if Self::calculate_rms(chunk) >= self.config.energy_threshold {
                 return true;
             }
@@ -87,7 +86,7 @@ impl EnergyVad {
             return samples;
         }
 
-        let frame_size = self.config.frame_size;
+        let frame_size = self.config.frame_size.max(1);
         let num_frames = samples.len().div_ceil(frame_size);
 
         let mut first_speech_frame = None;

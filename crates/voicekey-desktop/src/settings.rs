@@ -94,12 +94,40 @@ impl Default for SettingsPayload {
     }
 }
 
-/// Resolve the configuration file path on disk (~/.config/voicekey/config.json).
+/// Resolve the configuration file path on disk (~/.config/voicekey/desktop_config.json).
 pub fn get_config_path() -> PathBuf {
+    if let Some(override_dir) = std::env::var_os("VOICEKEY_CONFIG_DIR") {
+        let dir = PathBuf::from(override_dir);
+        if !dir.as_os_str().is_empty() {
+            return dir.join("desktop_config.json");
+        }
+    }
     if let Some(cfg) = dirs::config_dir() {
         return cfg.join("voicekey").join("desktop_config.json");
     }
-    PathBuf::from("/tmp/voicekey_config.json")
+    std::env::temp_dir()
+        .join("voicekey")
+        .join("desktop_config.json")
+}
+
+/// Sanitize bounds and defaults on user configuration.
+pub fn normalize_settings(settings: &mut SettingsPayload) {
+    if settings.active_model.trim().is_empty() {
+        settings.active_model = "base.en".into();
+    }
+    if settings.hotkey_binding.trim().is_empty() {
+        settings.hotkey_binding = default_hotkey_binding();
+    } else {
+        settings.hotkey_binding = settings.hotkey_binding.trim().to_string();
+    }
+    settings.clipboard_delay_ms = settings.clipboard_delay_ms.min(10_000);
+    settings.silence_timeout_ms = settings.silence_timeout_ms.clamp(200, 10_000);
+    if settings.llm_endpoint.trim().is_empty() {
+        settings.llm_endpoint = default_llm_endpoint();
+    }
+    if settings.llm_model.trim().is_empty() {
+        settings.llm_model = default_llm_model();
+    }
 }
 
 /// Load settings from disk or return default settings.
@@ -107,7 +135,8 @@ pub fn load_settings() -> SettingsPayload {
     let path = get_config_path();
     if path.exists() {
         if let Ok(content) = fs::read_to_string(&path) {
-            if let Ok(settings) = serde_json::from_str::<SettingsPayload>(&content) {
+            if let Ok(mut settings) = serde_json::from_str::<SettingsPayload>(&content) {
+                normalize_settings(&mut settings);
                 return settings;
             }
         }
@@ -117,12 +146,19 @@ pub fn load_settings() -> SettingsPayload {
 
 /// Save settings payload to disk.
 pub fn save_settings(settings: &SettingsPayload) -> Result<(), String> {
+    let mut sanitized = settings.clone();
+    normalize_settings(&mut sanitized);
     let path = get_config_path();
     if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
+        fs::create_dir_all(parent).map_err(|e| {
+            format!(
+                "Failed to create configuration directory {}: {e}",
+                parent.display()
+            )
+        })?;
     }
 
-    let json = serde_json::to_string_pretty(settings)
+    let json = serde_json::to_string_pretty(&sanitized)
         .map_err(|e| format!("Failed to serialize settings: {e}"))?;
 
     fs::write(&path, json)

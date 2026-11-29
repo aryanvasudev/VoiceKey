@@ -3,8 +3,93 @@
 use crate::error::CoreError;
 use crate::llm::templates::LlmTransformMode;
 use crate::Result;
+use regex::Regex;
 use serde::{Deserialize, Serialize};
+use std::io::Read;
+use std::sync::LazyLock;
 use std::time::Duration;
+
+const MAX_LLM_RESPONSE_BYTES: u64 = 2 * 1024 * 1024;
+
+static FILLER_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)(?:\b(?:uh|um|er|ah|you know|sort of|kind of|i mean)\b|\blike,\s*)")
+        .expect("valid filler regex")
+});
+static MULTI_SPACE_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\s+").expect("valid space regex"));
+static PUNCT_SPACE_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\s+([,.\?!;:])").expect("valid punct regex"));
+static CODE_CLOSE_SPACE_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\s+([;)\],])").expect("valid close punct regex"));
+static CODE_DOT_SPACE_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\s*\.\s*").expect("valid dot spacing regex"));
+static CODE_OPEN_SPACE_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"([(\[])\s+").expect("valid open bracket regex"));
+static CODE_BEFORE_CALL_PAREN_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b([A-Za-z_][A-Za-z0-9_]*)\s+\(").expect("valid call paren regex")
+});
+
+static PRO_RULES: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
+    [
+        (r"(?i)\bgonna\b", "going to"),
+        (r"(?i)\bwanna\b", "want to"),
+        (r"(?i)\bkinda\b", "rather"),
+        (r"(?i)\by'all\b", "you all"),
+        (r"(?i)\byeah\b", "yes"),
+        (r"(?i)\byep\b", "yes"),
+        (r"(?i)\bnope\b", "no"),
+        (r"(?i)\bcuz\b", "because"),
+        (r"(?i)\bcos\b", "because"),
+        (r"(?i)\basap\b", "as soon as possible"),
+    ]
+    .into_iter()
+    .map(|(pat, rep)| (Regex::new(pat).expect("valid pro regex"), rep))
+    .collect()
+});
+
+static CASUAL_RULES: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
+    [
+        (
+            r"(?i)\bI would like to inform you that\b",
+            "Just a heads up,",
+        ),
+        (r"(?i)\bPlease be advised that\b", "FYI:"),
+        (r"(?i)\bI would be grateful if\b", "Could you please"),
+        (r"(?i)\bDo not hesitate to contact me\b", "Let me know"),
+    ]
+    .into_iter()
+    .map(|(pat, rep)| (Regex::new(pat).expect("valid casual regex"), rep))
+    .collect()
+});
+
+static CODE_RULES: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
+    [
+        (r"(?i)\btriple equals\b", "==="),
+        (r"(?i)\bdouble equals\b", "=="),
+        (r"(?i)\bnot equals\b", "!="),
+        (r"(?i)\bis equal to\b", "="),
+        (r"(?i)\bequals\b", "="),
+        (r"(?i)\barrow function\b", "=>"),
+        (r"(?i)\barrow\b", "=>"),
+        (r"(?i)\bopen curly brace\b", "{"),
+        (r"(?i)\bclose curly brace\b", "}"),
+        (r"(?i)\bopen brace\b", "{"),
+        (r"(?i)\bclose brace\b", "}"),
+        (r"(?i)\bopen square bracket\b", "["),
+        (r"(?i)\bclose square bracket\b", "]"),
+        (r"(?i)\bopen bracket\b", "["),
+        (r"(?i)\bclose bracket\b", "]"),
+        (r"(?i)\bopen paren\b", "("),
+        (r"(?i)\bclose paren\b", ")"),
+        (r"(?i)\bsemicolon\b", ";"),
+        (r"(?i)\bconsole dot log\b", "console.log"),
+        (r"(?i)\bconsole log\b", "console.log"),
+        (r"(?i)\bdot\b", "."),
+    ]
+    .into_iter()
+    .map(|(pat, rep)| (Regex::new(pat).expect("valid code regex"), rep))
+    .collect()
+});
 
 /// Supported API protocol formats for LLM inference.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -105,23 +190,47 @@ impl HttpLlmClient {
 
     fn clean_llm_output(raw: &str) -> String {
         let trimmed = raw.trim();
-        // Remove markdown code fence wrapping if the model returned ```markdown ... ```
-        if (trimmed.starts_with("```") && trimmed.ends_with("```"))
-            || (trimmed.starts_with("```markdown") && trimmed.ends_with("```"))
-        {
-            let lines: Vec<&str> = trimmed.lines().collect();
-            if lines.len() >= 2 {
-                let inner = &lines[1..lines.len() - 1];
-                return inner.join("\n").trim().to_string();
+        if trimmed.starts_with("```") {
+            let after_open = trimmed.trim_start_matches('`');
+            // Drop optional single-line fence language identifier before newline or inline text.
+            let body = if let Some(nl_idx) = after_open.find('\n') {
+                &after_open[nl_idx + 1..]
+            } else {
+                after_open
+            };
+            if let Some(end_idx) = body.rfind("```") {
+                return body[..end_idx].trim().to_string();
             }
+            return body.trim().to_string();
         }
         trimmed.to_string()
+    }
+
+    fn parse_bounded_json(response: ureq::Response) -> Result<serde_json::Value> {
+        let reader = response.into_reader().take(MAX_LLM_RESPONSE_BYTES);
+        serde_json::from_reader(reader)
+            .map_err(|e| CoreError::Llm(format!("Failed to parse JSON response: {}", e)))
+    }
+
+    fn normalized_base_url(&self) -> &str {
+        let trimmed = self.config.endpoint.trim_end_matches('/');
+        for suffix in [
+            "/v1/chat/completions",
+            "/chat/completions",
+            "/api/generate",
+            "/v1",
+        ] {
+            if let Some(base) = trimmed.strip_suffix(suffix) {
+                return base.trim_end_matches('/');
+            }
+        }
+        trimmed
     }
 }
 
 impl LlmClient for HttpLlmClient {
     fn is_available(&self) -> bool {
-        let base = self.config.endpoint.trim_end_matches('/');
+        let base = self.normalized_base_url();
         let test_url = match self.config.api_type {
             LlmApiType::OpenAiCompatible => format!("{}/v1/models", base),
             LlmApiType::OllamaNative => format!("{}/api/tags", base),
@@ -157,9 +266,7 @@ impl LlmClient for HttpLlmClient {
                     .send_json(body)
                     .map_err(|e| CoreError::Llm(format!("HTTP request failed: {}", e)))?;
 
-                let res_json: serde_json::Value = response
-                    .into_json()
-                    .map_err(|e| CoreError::Llm(format!("Failed to parse JSON response: {}", e)))?;
+                let res_json = Self::parse_bounded_json(response)?;
 
                 let content = res_json["choices"][0]["message"]["content"]
                     .as_str()
@@ -190,9 +297,7 @@ impl LlmClient for HttpLlmClient {
                     .send_json(body)
                     .map_err(|e| CoreError::Llm(format!("Ollama HTTP request failed: {}", e)))?;
 
-                let res_json: serde_json::Value = response
-                    .into_json()
-                    .map_err(|e| CoreError::Llm(format!("Failed to parse JSON response: {}", e)))?;
+                let res_json = Self::parse_bounded_json(response)?;
 
                 let content = res_json["response"].as_str().ok_or_else(|| {
                     CoreError::Llm("Missing 'response' in Ollama output".to_string())
@@ -225,17 +330,11 @@ impl FallbackTransformer {
 
     /// Strips common filler words and repeated stutter tokens.
     pub fn clean_transcript(raw_text: &str) -> String {
-        let filler_re =
-            regex::Regex::new(r"(?i)\b(uh|um|er|ah|like|you know|sort of|kind of|i mean)\b")
-                .expect("valid regex");
-        let cleaned = filler_re.replace_all(raw_text, "");
+        let cleaned = FILLER_RE.replace_all(raw_text, "");
 
         // Collapse multi-spaces and fix spacing before punctuation
-        let multi_space = regex::Regex::new(r"\s+").expect("valid regex");
-        let spaced = multi_space.replace_all(&cleaned, " ");
-
-        let punct_space = regex::Regex::new(r"\s+([,.\?!;:])").expect("valid regex");
-        let fixed = punct_space.replace_all(&spaced, "$1");
+        let spaced = MULTI_SPACE_RE.replace_all(&cleaned, " ");
+        let fixed = PUNCT_SPACE_RE.replace_all(&spaced, "$1");
 
         // Remove duplicate adjacent words (e.g. "the the" -> "the")
         let mut words: Vec<&str> = Vec::new();
@@ -258,9 +357,15 @@ impl FallbackTransformer {
             return String::new();
         }
 
-        // Split on sentences, commas, or "and"
-        let parts: Vec<&str> = cleaned
-            .split(['\n', '.', ';'])
+        // Split on newlines, semicolons, sentence periods (preserving decimals like 3.14),
+        // or comma list separators.
+        let mut normalized = cleaned.replace(". ", "\n");
+        if normalized.ends_with('.') {
+            normalized.pop();
+        }
+
+        let parts: Vec<&str> = normalized
+            .split(['\n', ';', ','])
             .flat_map(|s| s.split(" and then "))
             .flat_map(|s| s.split(" also "))
             .map(|s| s.trim())
@@ -285,23 +390,8 @@ impl FallbackTransformer {
     pub fn to_professional(raw_text: &str) -> String {
         let mut text = Self::clean_transcript(raw_text);
 
-        let replacements = [
-            (r"(?i)\bgonna\b", "going to"),
-            (r"(?i)\bwanna\b", "want to"),
-            (r"(?i)\bkinda\b", "rather"),
-            (r"(?i)\by'all\b", "you all"),
-            (r"(?i)\byeah\b", "yes"),
-            (r"(?i)\byep\b", "yes"),
-            (r"(?i)\bnope\b", "no"),
-            (r"(?i)\bcuz\b", "because"),
-            (r"(?i)\bcos\b", "because"),
-            (r"(?i)\basap\b", "as soon as possible"),
-        ];
-
-        for (from, to) in replacements {
-            if let Ok(re) = regex::Regex::new(from) {
-                text = re.replace_all(&text, to).to_string();
-            }
+        for (re, to) in PRO_RULES.iter() {
+            text = re.replace_all(&text, *to).into_owned();
         }
 
         let capitalized = capitalize_first(&text);
@@ -318,60 +408,26 @@ impl FallbackTransformer {
 
     /// Rewrites text into casual chat tone.
     pub fn to_casual(raw_text: &str) -> String {
-        let text = Self::clean_transcript(raw_text);
-        let casual_replacements = [
-            (
-                r"(?i)\bI would like to inform you that\b",
-                "Just a heads up,",
-            ),
-            (r"(?i)\bPlease be advised that\b", "FYI:"),
-            (r"(?i)\bI would be grateful if\b", "Could you please"),
-            (r"(?i)\bDo not hesitate to contact me\b", "Let me know"),
-        ];
-
-        let mut res = text;
-        for (from, to) in casual_replacements {
-            if let Ok(re) = regex::Regex::new(from) {
-                res = re.replace_all(&res, to).to_string();
-            }
+        let mut res = Self::clean_transcript(raw_text);
+        for (re, to) in CASUAL_RULES.iter() {
+            res = re.replace_all(&res, *to).into_owned();
         }
         res
     }
 
     /// Voice to code syntax replacements.
     pub fn to_code(raw_text: &str) -> String {
-        let text = Self::clean_transcript(raw_text);
-        let replacements = [
-            (r"(?i)\btriple equals\b", "==="),
-            (r"(?i)\bdouble equals\b", "=="),
-            (r"(?i)\bnot equals\b", "!="),
-            (r"(?i)\bis equal to\b", "="),
-            (r"(?i)\bequals\b", "="),
-            (r"(?i)\barrow function\b", "=>"),
-            (r"(?i)\barrow\b", "=>"),
-            (r"(?i)\bopen curly brace\b", "{"),
-            (r"(?i)\bclose curly brace\b", "}"),
-            (r"(?i)\bopen brace\b", "{"),
-            (r"(?i)\bclose brace\b", "}"),
-            (r"(?i)\bopen square bracket\b", "["),
-            (r"(?i)\bclose square bracket\b", "]"),
-            (r"(?i)\bopen bracket\b", "["),
-            (r"(?i)\bclose bracket\b", "]"),
-            (r"(?i)\bopen paren\b", "("),
-            (r"(?i)\bclose paren\b", ")"),
-            (r"(?i)\bsemicolon\b", ";"),
-            (r"(?i)\bconsole dot log\b", "console.log"),
-            (r"(?i)\bconsole log\b", "console.log"),
-            (r"(?i)\bdot\b", "."),
-        ];
-
-        let mut res = text;
-        for (from, to) in replacements {
-            if let Ok(re) = regex::Regex::new(from) {
-                res = re.replace_all(&res, to).to_string();
-            }
+        let mut res = Self::clean_transcript(raw_text);
+        for (re, to) in CODE_RULES.iter() {
+            res = re.replace_all(&res, *to).into_owned();
         }
-        res
+        res = CODE_DOT_SPACE_RE.replace_all(&res, ".").into_owned();
+        res = CODE_OPEN_SPACE_RE.replace_all(&res, "$1").into_owned();
+        res = CODE_CLOSE_SPACE_RE.replace_all(&res, "$1").into_owned();
+        res = CODE_BEFORE_CALL_PAREN_RE
+            .replace_all(&res, "$1(")
+            .into_owned();
+        res.trim().to_string()
     }
 }
 
@@ -389,9 +445,9 @@ mod tests {
 
     #[test]
     fn test_fallback_clean_transcript() {
-        let input = "I was um thinking that uh maybe we should go";
+        let input = "I was um thinking that uh maybe we should go like this";
         let cleaned = FallbackTransformer::clean_transcript(input);
-        assert_eq!(cleaned, "I was thinking that maybe we should go");
+        assert_eq!(cleaned, "I was thinking that maybe we should go like this");
     }
 
     #[test]
@@ -403,7 +459,7 @@ mod tests {
 
     #[test]
     fn test_fallback_bullet_points() {
-        let input = "first item and then second item and then third item";
+        let input = "first item, second item and then third item";
         let bullets = FallbackTransformer::to_bullet_points(input);
         assert!(bullets.contains("- First item"));
         assert!(bullets.contains("- Second item"));
@@ -421,6 +477,21 @@ mod tests {
     fn test_fallback_code() {
         let input = "const x equals five semicolon";
         let code = FallbackTransformer::to_code(input);
-        assert_eq!(code, "const x = five ;");
+        assert_eq!(code, "const x = five;");
+
+        let call = "foo dot bar open paren close paren semicolon";
+        assert_eq!(FallbackTransformer::to_code(call), "foo.bar();");
+    }
+
+    #[test]
+    fn test_clean_llm_output_single_and_multiline_fences() {
+        assert_eq!(
+            HttpLlmClient::clean_llm_output("```hello world```"),
+            "hello world"
+        );
+        assert_eq!(
+            HttpLlmClient::clean_llm_output("```markdown\n- a\n- b\n```"),
+            "- a\n- b"
+        );
     }
 }

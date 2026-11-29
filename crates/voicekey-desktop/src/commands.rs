@@ -1,5 +1,6 @@
 //! Tauri IPC Commands invoked by the floating overlay and settings UI.
 
+use std::sync::Arc;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_autostart::ManagerExt;
 use tracing::info;
@@ -8,8 +9,11 @@ use crate::models::{
     check_model_on_disk, download_model_with_progress, get_available_presets, recommend_model,
     ModelInfoDto, RecommendedModelDto,
 };
-use crate::settings::{load_settings, save_settings as persist_settings, SettingsPayload};
+use crate::settings::{
+    load_settings, normalize_settings, save_settings as persist_settings, SettingsPayload,
+};
 use crate::state::{EngineHandle, EngineStatus};
+use crate::tray::TrayController;
 use voicekey_core::audio::AudioCaptureManager;
 use voicekey_core::LlmClient;
 
@@ -127,13 +131,19 @@ pub fn get_settings() -> SettingsPayload {
 pub async fn save_settings_cmd(
     app: AppHandle,
     engine: State<'_, EngineHandle>,
-    settings: SettingsPayload,
+    mut settings: SettingsPayload,
 ) -> Result<(), String> {
+    normalize_settings(&mut settings);
+
     // 1. Update active model and settings in engine actor
     engine.update_settings(settings.clone()).await;
-    engine.set_model(settings.active_model.clone()).await;
 
-    // 2. Update autostart if requested
+    // 2. Sync tray radio checkmarks and autostart status
+    if let Some(tray) = app.try_state::<Arc<TrayController>>() {
+        tray.update_active_model(&settings.active_model);
+        tray.update_autostart(settings.launch_at_startup);
+    }
+
     let autolaunch = app.autolaunch();
     if settings.launch_at_startup {
         let _ = autolaunch.enable();
@@ -205,12 +215,17 @@ pub fn get_overlay_position(window: tauri::WebviewWindow) -> Result<Option<(f64,
 }
 
 #[tauri::command]
-pub fn save_overlay_position(x: f64, y: f64) -> Result<(), String> {
-    if x >= 0.0 && y >= 0.0 {
+pub async fn save_overlay_position(
+    engine: State<'_, EngineHandle>,
+    x: f64,
+    y: f64,
+) -> Result<(), String> {
+    if x.is_finite() && y.is_finite() && x > -16384.0 && y > -16384.0 {
         let mut settings = load_settings();
         settings.overlay_x = Some(x);
         settings.overlay_y = Some(y);
         let _ = persist_settings(&settings);
+        engine.update_settings(settings).await;
         info!("Saved overlay window position: ({:.1}, {:.1})", x, y);
     }
     Ok(())
@@ -222,7 +237,11 @@ pub fn show_overlay_window(win: &tauri::WebviewWindow) {
     let settings = load_settings();
     let (target_x, target_y) = if let (Some(x), Some(y)) = (settings.overlay_x, settings.overlay_y)
     {
-        (x.max(0.0), y.max(0.0))
+        if x.is_finite() && y.is_finite() {
+            (x, y)
+        } else {
+            (100.0, 32.0)
+        }
     } else if let Ok(Some(monitor)) = win.current_monitor() {
         let size = monitor.size();
         let scale = monitor.scale_factor();
@@ -265,7 +284,10 @@ pub fn hide_overlay(app: AppHandle) -> Result<(), String> {
             if let Ok(scale) = win.scale_factor() {
                 let logical_x = pos.x as f64 / scale;
                 let logical_y = pos.y as f64 / scale;
-                if logical_x > 0.0 && logical_y > 0.0 {
+                if logical_x.is_finite()
+                    && logical_y.is_finite()
+                    && (logical_x != 0.0 || logical_y != 0.0)
+                {
                     let mut settings = load_settings();
                     settings.overlay_x = Some(logical_x);
                     settings.overlay_y = Some(logical_y);
@@ -279,16 +301,20 @@ pub fn hide_overlay(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn test_llm_connection(endpoint: String) -> Result<bool, String> {
-    let cfg = voicekey_core::llm::LlmConfig {
-        enabled: true,
-        endpoint,
-        model: "qwen2.5:0.5b".into(),
-        api_type: voicekey_core::llm::LlmApiType::OpenAiCompatible,
-        timeout_ms: 1000,
-        temperature: 0.1,
-        max_tokens: 16,
-    };
-    let client = voicekey_core::llm::HttpLlmClient::new(cfg);
-    Ok(client.is_available())
+pub async fn test_llm_connection(endpoint: String) -> Result<bool, String> {
+    tokio::task::spawn_blocking(move || {
+        let cfg = voicekey_core::llm::LlmConfig {
+            enabled: true,
+            endpoint,
+            model: "qwen2.5:0.5b".into(),
+            api_type: voicekey_core::llm::LlmApiType::OpenAiCompatible,
+            timeout_ms: 1500,
+            temperature: 0.1,
+            max_tokens: 16,
+        };
+        let client = voicekey_core::llm::HttpLlmClient::new(cfg);
+        client.is_available()
+    })
+    .await
+    .map_err(|e| format!("Failed to test LLM connection: {e}"))
 }

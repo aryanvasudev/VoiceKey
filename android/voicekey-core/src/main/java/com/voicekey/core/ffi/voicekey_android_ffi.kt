@@ -742,6 +742,10 @@ internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
 
 
 
+
+
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -775,6 +779,8 @@ internal interface UniffiLib : Library {
     ): RustBuffer.ByValue
     fun uniffi_voicekey_android_ffi_fn_method_voicekeyengine_trim_silence(`ptr`: Pointer,`samples`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    fun uniffi_voicekey_android_ffi_fn_func_voicekey_adaptive_vad_check_silence(`samples`: RustBuffer.ByValue,`silenceTimeoutMs`: Int,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
     fun uniffi_voicekey_android_ffi_fn_func_voicekey_calculate_peak(`samples`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Float
     fun uniffi_voicekey_android_ffi_fn_func_voicekey_calculate_rms(`samples`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -788,6 +794,8 @@ internal interface UniffiLib : Library {
     fun uniffi_voicekey_android_ffi_fn_func_voicekey_process_text(`rawText`: RustBuffer.ByValue,`enableNormalization`: Byte,`enableSpokenPunctuation`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_voicekey_android_ffi_fn_func_voicekey_spoken_punctuation(`text`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_voicekey_android_ffi_fn_func_voicekey_transform_text(`text`: RustBuffer.ByValue,`mode`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_voicekey_android_ffi_fn_func_voicekey_trim_silence(`samples`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -905,6 +913,8 @@ internal interface UniffiLib : Library {
     ): Unit
     fun ffi_voicekey_android_ffi_rust_future_complete_void(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
+    fun uniffi_voicekey_android_ffi_checksum_func_voicekey_adaptive_vad_check_silence(
+    ): Short
     fun uniffi_voicekey_android_ffi_checksum_func_voicekey_calculate_peak(
     ): Short
     fun uniffi_voicekey_android_ffi_checksum_func_voicekey_calculate_rms(
@@ -918,6 +928,8 @@ internal interface UniffiLib : Library {
     fun uniffi_voicekey_android_ffi_checksum_func_voicekey_process_text(
     ): Short
     fun uniffi_voicekey_android_ffi_checksum_func_voicekey_spoken_punctuation(
+    ): Short
+    fun uniffi_voicekey_android_ffi_checksum_func_voicekey_transform_text(
     ): Short
     fun uniffi_voicekey_android_ffi_checksum_func_voicekey_trim_silence(
     ): Short
@@ -950,6 +962,9 @@ private fun uniffiCheckContractApiVersion(lib: UniffiLib) {
 
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: UniffiLib) {
+    if (lib.uniffi_voicekey_android_ffi_checksum_func_voicekey_adaptive_vad_check_silence() != 38874.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_voicekey_android_ffi_checksum_func_voicekey_calculate_peak() != 47167.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -969,6 +984,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_voicekey_android_ffi_checksum_func_voicekey_spoken_punctuation() != 55799.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_voicekey_android_ffi_checksum_func_voicekey_transform_text() != 35279.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_voicekey_android_ffi_checksum_func_voicekey_trim_silence() != 43295.toShort()) {
@@ -1082,6 +1100,29 @@ public object FfiConverterUInt: FfiConverter<UInt, Int> {
 
     override fun write(value: UInt, buf: ByteBuffer) {
         buf.putInt(value.toInt())
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterInt: FfiConverter<Int, Int> {
+    override fun lift(value: Int): Int {
+        return value
+    }
+
+    override fun read(buf: ByteBuffer): Int {
+        return buf.getInt()
+    }
+
+    override fun lower(value: Int): Int {
+        return value
+    }
+
+    override fun allocationSize(value: Int) = 4UL
+
+    override fun write(value: Int, buf: ByteBuffer) {
+        buf.putInt(value)
     }
 }
 
@@ -1993,6 +2034,19 @@ public object FfiConverterSequenceTypeTranscriptionSegmentOutput: FfiConverterRu
     }
 }
         /**
+         * Check if audio buffer contains completed utterance followed by silence hysteresis.
+         * Returns true if speech was present and followed by silence exceeding `silence_timeout_ms`.
+         */ fun `voicekeyAdaptiveVadCheckSilence`(`samples`: List<kotlin.Float>, `silenceTimeoutMs`: kotlin.UInt): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_voicekey_android_ffi_fn_func_voicekey_adaptive_vad_check_silence(
+        FfiConverterSequenceFloat.lower(`samples`),FfiConverterUInt.lower(`silenceTimeoutMs`),_status)
+}
+    )
+    }
+    
+
+        /**
          * Calculate absolute peak amplitude of audio samples.
          */ fun `voicekeyCalculatePeak`(`samples`: List<kotlin.Float>): kotlin.Float {
             return FfiConverterFloat.lift(
@@ -2073,6 +2127,26 @@ public object FfiConverterSequenceTypeTranscriptionSegmentOutput: FfiConverterRu
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_voicekey_android_ffi_fn_func_voicekey_spoken_punctuation(
         FfiConverterString.lower(`text`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Smart micro-LLM / rule-based transformation for Android.
+         *
+         * Modes:
+         * 0: Auto (fast-path unless spoken command prefix like "VoiceKey bullets:" is detected)
+         * 1: Clean transcript (strip filler words & stutters)
+         * 2: Bullet points
+         * 3: Professional tone
+         * 4: Casual tone
+         * 5: Voice to code
+         */ fun `voicekeyTransformText`(`text`: kotlin.String, `mode`: kotlin.Int): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_voicekey_android_ffi_fn_func_voicekey_transform_text(
+        FfiConverterString.lower(`text`),FfiConverterInt.lower(`mode`),_status)
 }
     )
     }

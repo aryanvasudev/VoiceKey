@@ -199,6 +199,12 @@ pub fn voicekey_pcm16_to_samples(
     sample_rate: u32,
     channels: u16,
 ) -> Result<Vec<f32>, VoiceKeyFfiError> {
+    if sample_rate == 0 {
+        return Err(VoiceKeyFfiError::AudioError {
+            msg: "Sample rate must be greater than 0".to_string(),
+        });
+    }
+
     if pcm_bytes.len() % 2 != 0 {
         return Err(VoiceKeyFfiError::AudioError {
             msg: "PCM 16-bit byte buffer length must be even".to_string(),
@@ -355,10 +361,16 @@ mod tests {
     }
 
     #[test]
-    fn test_pcm16_odd_length_returns_error() {
+    fn test_pcm16_invalid_args_return_error() {
         let pcm = vec![0u8, 1, 2];
         let res = voicekey_pcm16_to_samples(pcm, 16000, 1);
         assert!(res.is_err());
+
+        let zero_rate = voicekey_pcm16_to_samples(vec![0u8, 0], 0, 1);
+        assert!(zero_rate.is_err());
+
+        let zero_channels = voicekey_pcm16_to_samples(vec![0u8, 0], 16000, 0);
+        assert!(zero_channels.is_err());
     }
 
     #[test]
