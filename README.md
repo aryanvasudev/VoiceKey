@@ -1,273 +1,233 @@
-# VoiceKey 🎙️⌨️
+<div align="center">
+  <img src="crates/voicekey-desktop/icons/128x128.png" width="96" alt="VoiceKey logo" />
 
-[![Rust 1.80+](https://img.shields.io/badge/rust-1.80+-orange.svg)](https://www.rust-lang.org/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Platforms: Linux & Windows](https://img.shields.io/badge/platform-Linux%20%7C%20Windows-blue.svg)](https://github.com/aryanvasudev/VoiceKey)
-[![CI](https://github.com/aryanvasudev/VoiceKey/actions/workflows/ci.yml/badge.svg)](https://github.com/aryanvasudev/VoiceKey/actions/workflows/ci.yml)
+  # VoiceKey
 
-> **Blazing fast, 100% offline voice dictation with kernel-level auto-paste for Linux and Windows.**
+  *Speak naturally, type instantly — free, private, offline voice typing for your desktop and phone.*
 
-VoiceKey brings the seamless, distraction-free voice typing experience of tools like Superwhisper and Wispr Flow to your desktop. Built with **Rust** and **Tauri v2**, VoiceKey captures audio through low-latency system drivers, transcribes speech 100% locally using quantized GGML Whisper models with CPU SIMD vector acceleration (AVX2/FMA/NEON), and injects the transcribed text directly into your active window at the cursor.
+  [![Rust 1.80+](https://img.shields.io/badge/rust-1.80+-orange.svg?style=flat-square)](https://www.rust-lang.org/)
+  [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
+  [![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20Android-blue.svg?style=flat-square)](https://github.com/aryanvasudev/VoiceKey)
+  [![Latest Release](https://img.shields.io/github/v/release/aryanvasudev/VoiceKey?style=flat-square)](https://github.com/aryanvasudev/VoiceKey/releases)
+  [![CI Build](https://img.shields.io/github/actions/workflow/status/aryanvasudev/VoiceKey/ci.yml?style=flat-square&label=CI)](https://github.com/aryanvasudev/VoiceKey/actions)
 
----
+  ⭐ If you find VoiceKey helpful, please star the repository!
 
-## ⚡ Highlights
+  [About](#about-voicekey) • [What It Does](#what-voicekey-does) • [How It Works](#how-it-works) • [Download & Install](#download--installation) • [How to Use](#how-to-use) • [Choose a Model](#choosing-an-ai-model) • [For Power Users](#for-power-users--developers)
 
-- **100% Offline & Private:** Zero audio or text ever leaves your machine. All speech processing runs locally using quantized GGML models (`whisper.cpp`).
-- **Blazing Fast (<300ms typical):** Pre-warmed resident inference engine with AVX2/FMA acceleration loads models in under 150ms.
-- **Hardware-Level Auto-Paste:**
-  - **Linux (Wayland & X11):** Bypasses Wayland security boundaries cleanly by emitting virtual keypresses (`Ctrl+V` or `Ctrl+Shift+V`) via Linux kernel `/dev/uinput` (`evdev`).
-  - **Windows:** Hardware key injection via native Win32 `SendInput` and low-level hook listeners.
-  - **Debounced Clipboard Preservation:** Automatically backs up your clipboard, pastes the transcription, and restores previous contents seamlessly.
-- **Floating Recording Pill & Overlay:** Transparent, draggable floating pill with real-time audio waveform visualization and dictation timer.
-- **System Tray & Settings UI:** System tray controller with color-coded status icons (Green = Idle, Red = Recording, Yellow = Transcribing) and multi-tab settings for audio device selection, model downloader, hotkeys, and vocabulary biasing.
-- **Headless CLI Companion (`voicekey-cli`):** Standalone diagnostic and scripting tool (`doctor`, `devices`, `transcribe`, `listen`, `paste`, `toggle`).
+</div>
 
 ---
 
-## 🏗️ Architecture
+## About VoiceKey
+
+Writing long emails, essays, chat messages, or notes can be exhausting. Many people prefer to speak their thoughts aloud, but most voice dictation tools require expensive subscriptions, lock you into proprietary ecosystems, or send your private voice recordings to cloud servers.
+
+**VoiceKey** is a free, open-source personal voice typing assistant for **Linux**, **Windows**, and **Android**. 
+
+With VoiceKey, you press a shortcut on your keyboard, speak naturally into your microphone, and your words appear on screen in real time right where your cursor is.
+
+> [!NOTE]
+> **100% Private & Offline:** Your voice never leaves your device. VoiceKey uses a local on-device AI speech model (Whisper) to transcribe your words without needing an internet connection.
+
+---
+
+## What VoiceKey Does
+
+- **Types into any app** — Speak directly into Slack, Discord, Google Docs, Notion, Microsoft Word, email clients, text editors, terminal windows, or web browsers.
+- **Lightning fast (<300ms typical)** — Words appear on your screen almost immediately after you finish speaking.
+- **Protects your clipboard** — If you already copied text or an image before speaking, VoiceKey temporarily holds it, pastes your speech, and restores your original clipboard automatically.
+- **Floating recording widget** — A lightweight, draggable pill on your screen displays live audio waveforms and a timer so you always know when VoiceKey is listening.
+- **Smart spoken punctuation** — Just say *"comma"*, *"period"*, or *"new line"* and VoiceKey formats your text naturally.
+- **Custom vocabulary** — Add your own names, slang, medical terms, or technical acronyms so VoiceKey recognizes them accurately every time.
+- **Android keyboard app included** — Use the exact same private voice typing experience on your Android phone or tablet.
+
+---
+
+## How It Works
+
+You don't need any technical knowledge to use VoiceKey. Here is what happens behind the scenes in three simple steps:
 
 ```
-                                  +---------------------------------------+
-                                  | Global Shortcut / Overlay Mic Trigger |
-                                  | (e.g., Ctrl+Shift+Space, F9, Hold-to-Talk)|
-                                  +-------------------+-------------------+
-                                                      |
-                                                      v
-                    +-------------------------------------------------------------------+
-                    |                   Tauri v2 Desktop Shell (`voicekey-desktop`)     |
-                    |  - Floating Recording Pill (Frameless transparent overlay)         |
-                    |  - System Tray Controller (Idle / Recording / Processing states)  |
-                    |  - Model Manager (Background downloader & SHA-256 verifier)       |
-                    |  - Settings Window & IPC Router                                   |
-                    +---------------------------------+---------------------------------+
-                                                      |
-                                                      v
-+-------------------------------------------------------------------------------------------------------+
-| Core Engine (`voicekey-core`)                                                                         |
-|                                                                                                       |
-|  1. Audio Capture (`cpal`): Low-latency PipeWire / ALSA on Linux; WASAPI on Windows                   |
-|  2. DSP Pipeline: Rubato resampler (44.1/48kHz -> 16kHz mono) + Circular Ring Buffer with pre-roll    |
-|  3. VAD & Energy Gating: RMS/Peak speech detection & leading/trailing silence trimmer                |
-|  4. GGML Inference (`whisper-rs`): Native SIMD quantized Whisper (`tiny.en`, `base.en`, `small.en`)   |
-|  5. Text Processing: Custom vocabulary biasing, spoken punctuation ("comma" -> ","), normalization   |
-|  6. Direct Injection (`injector.rs`): Linux `/dev/uinput` + Win32 `SendInput` hardware keystrokes     |
-+-------------------------------------------------------------------------------------------------------+
-                                                      |
-                                                      v
-                                        +---------------------------+
-                                        |    Active Window Cursor   |
-                                        |   (Text pasted cleanly)   |
-                                        +---------------------------+
+  1. Press Shortcut                   2. Local AI Transcribes                 3. Instant Auto-Paste
+ ┌──────────────────────┐             ┌───────────────────────┐              ┌──────────────────────┐
+ │  Press hotkey or tap │  Audio      │  Whisper AI model     │  Text        │  Text pastes cleanly │
+ │  the microphone pill ├────────────►│  processes speech     ├─────────────►│  at your active      │
+ │  and speak naturally │             │  100% on your CPU     │              │  cursor position     │
+ └──────────────────────┘             └───────────────────────┘              └──────────────────────┘
 ```
 
----
-
-## 📦 Releases & Downloads
-
-Every tagged release (`v*`) triggers automated multi-platform builds in [GitHub Actions](https://github.com/aryanvasudev/VoiceKey/releases):
-
-### Windows
-| Package | Description |
-| :--- | :--- |
-| **`VoiceKey_<version>_x64-setup.exe`** | Self-contained NSIS installer with desktop shortcut and uninstaller. |
-| **`VoiceKey_<version>_x64_en-US.msi`** | WiX Windows Installer package for enterprise deployment. |
-| **`voicekey-cli-<tag>-windows-x86_64.zip`** | Portable standalone CLI binary (`voicekey-cli.exe`) for terminal usage. |
-
-### Linux
-| Package | Description |
-| :--- | :--- |
-| **`voicekey_<version>_amd64.AppImage`** | Universal standalone executable (double-click to run on any Linux distro). |
-| **`voicekey_<version>_amd64.deb`** | Debian / Ubuntu native package with automatic dependency resolution. |
-| **`voicekey-<version>-1.x86_64.rpm`** | Fedora / RHEL native package. |
-| **`voicekey-cli-<tag>-linux-x86_64.tar.gz`** | Standalone headless CLI binary, udev rules, and desktop integration scripts. |
+1. **You trigger recording:** Tap your shortcut key (such as `Ctrl+Shift+Space` or `F9`) or tap the floating microphone pill.
+2. **On-device AI transcribes your voice:** A compact, local speech-recognition engine (Whisper) converts your speech to text directly on your computer's processor in milliseconds.
+3. **VoiceKey types for you:** The transcribed text is automatically pasted at your cursor position, and your previous clipboard contents are restored untouched.
 
 ---
 
-## 🚀 How to Install
+## Download & Installation
 
-### Option A: Using Prebuilt Release Packages (Recommended)
-- **Windows:** Download and run `VoiceKey_<version>_x64-setup.exe`.
-- **Linux (AppImage):** Download `voicekey_<version>_amd64.AppImage`, make it executable (`chmod +x voicekey*.AppImage`), and run it.
-- **Linux (Debian/Ubuntu):** `sudo dpkg -i voicekey_<version>_amd64.deb`
-- **Linux (Fedora/RHEL):** `sudo rpm -i voicekey-<version>-1.x86_64.rpm`
+Choose the version that matches your system from the [Releases](https://github.com/aryanvasudev/VoiceKey/releases) page:
 
----
+| System | Recommended Download | How to Install |
+| :--- | :--- | :--- |
+| **Windows** | `VoiceKey_<version>_x64-setup.exe` | Double-click the `.exe` installer and follow the setup wizard. |
+| **Linux (Universal)** | `VoiceKey_<version>_amd64.AppImage` | Download, right-click $\rightarrow$ **Properties** $\rightarrow$ **Allow executing as program**, and double-click to run. |
+| **Ubuntu / Debian** | `VoiceKey_<version>_amd64.deb` | Double-click to install via your Software Center, or run `sudo dpkg -i VoiceKey*.deb`. |
+| **Fedora / RHEL** | `VoiceKey-<version>-1.x86_64.rpm` | Install via Software Center or run `sudo rpm -i VoiceKey*.rpm`. |
+| **Android** | `voicekey-<version>-android.apk` | Download onto your phone, tap to install, and enable the VoiceKey keyboard in **Settings**. |
 
-### Option B: Linux One-Command Desktop Installer Script
-If you cloned the repository or extracted the release tarball, you can run the automated installer:
+### Linux Quick Setup Script
+If you prefer installing from the terminal, run the automated desktop installer script included in the repository:
 
 ```bash
-chmod +x scripts/install_linux_desktop.sh
-./scripts/install_linux_desktop.sh
+chmod +x install.sh
+./install.sh
 ```
 
-**What this script does:**
-1. Compiles optimized release binaries (`voicekey-desktop` and `voicekey-cli`) if not already built.
-2. Installs binaries into `~/.local/bin/`.
-3. Installs application icons and registers the XDG desktop entry (`~/.local/share/applications/voicekey.desktop`).
-4. Configures `/etc/udev/rules.d/99-voicekey-uinput.rules` for non-root `/dev/uinput` auto-paste permissions.
-5. Installs the systemd user service (`~/.config/systemd/user/voicekey.service`) for optional background autostart.
+This script automatically sets up the VoiceKey desktop launcher, system tray icon, and background service.
+
+> [!IMPORTANT]
+> **Linux Wayland & X11 Auto-Paste Permissions:**
+> To paste text automatically without requiring administrator (`sudo`) privileges, your user account needs access to `/dev/uinput`. The `install.sh` script sets this up for you automatically. If installing manually:
+> ```bash
+> sudo cp scripts/99-voicekey-uinput.rules /etc/udev/rules.d/
+> sudo udevadm control --reload-rules && sudo udevadm trigger
+> sudo usermod -aG input "$USER"
+> ```
+> *(Log out and log back in once for the permission to apply.)*
 
 ---
 
-### Option C: Building from Source with Cargo
+## How to Use
 
-#### 1. System Prerequisites
-- **Ubuntu/Debian:**
-  ```bash
-  sudo apt-get update
-  sudo apt-get install -y libasound2-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libssl-dev librsvg2-dev
-  ```
-- **Fedora/RHEL:**
-  ```bash
-  sudo dnf install -y alsa-lib-devel webkit2gtk4.1-devel libayatana-appindicator-gtk3 libayatana-appindicator-gtk3-devel libdbusmenu-gtk3 openssl-devel
-  ```
-- **Windows:**
-  No extra C development libraries needed (WASAPI and Win32 `SendInput` are built into the Windows SDK).
+### 1. Start VoiceKey
+Launch **VoiceKey** from your application menu or desktop shortcut.
+- A small floating microphone pill will appear on your screen.
+- A VoiceKey icon will appear in your system tray (taskbar notification area):
+  - 🟢 **Green:** Ready & idle
+  - 🔴 **Red:** Recording your voice
+  - 🟡 **Yellow:** Transcribing speech
 
-#### 2. Build Binaries
+### 2. Dictate Your Text
+Place your cursor in any text box (such as an email, text message, or document):
+- **Toggle Mode (default):** Tap `Ctrl+Shift+Space` (or `F9`), speak your sentence, and tap the shortcut again. VoiceKey will transcribe your speech and paste it instantly.
+- **Hold-to-Talk Mode:** Press and hold your hotkey, speak, and let go of the key to paste immediately.
+
+### 3. Spoken Punctuation
+VoiceKey automatically converts spoken commands into written punctuation:
+
+| Say | VoiceKey Types |
+| :--- | :--- |
+| *"hello world comma how are you question mark"* | `hello world, how are you?` |
+| *"first line new line second line"* | `first line`<br>`second line` |
+| *"new paragraph"* | Starts a new paragraph |
+| *"exclamation mark"* / *"colon"* / *"hyphen"* | `!` / `:` / `-` |
+
+### 4. Customizing Settings
+Right-click or click the system tray icon to open **Settings**:
+- **Audio Device:** Pick your preferred microphone.
+- **Dictation:** Customize your hotkeys, toggle between Hold-to-Talk and Toggle mode, or adjust typing speed.
+- **Vocabulary:** Teach VoiceKey your name, company terminology, or custom acronyms.
+- **AI Models:** Download and switch between different speech models with one click.
+
+---
+
+## Choosing an AI Model
+
+VoiceKey uses compact, optimized Whisper speech models. You can download and switch models right inside the desktop Settings window under the **Models** tab:
+
+| Model | Download Size | Speed | Accuracy | Best For |
+| :--- | :--- | :--- | :--- | :--- |
+| **`tiny.en`** | ~75 MB | ⚡ Instant (<250ms) | Good | Quick messages, older laptops, battery efficiency |
+| **`base.en`** | ~142 MB | 🚀 Very Fast (~400ms) | Great *(Recommended)* | Daily writing, emails, general dictation |
+| **`small.en`** | ~466 MB | 🎯 Fast (~900ms) | Excellent | Accents, technical vocabulary, scientific terms |
+| **`medium.en`**| ~1.5 GB | ⏱️ Balanced (~2.2s) | Maximum | Complex prose, multi-language dictation |
+
+> [!TIP]
+> **Recommendation:** Start with **`base.en`**. It provides the ideal balance of accuracy and sub-second speed for everyday typing.
+
+---
+
+## For Power Users & Developers
+
+<details>
+<summary><b>Command Line Interface (`voicekey-cli`)</b></summary>
+
+VoiceKey includes a headless CLI tool for scripting, terminal integration, and keyboard shortcut binding in tiling window managers (like i3, Sway, or Hyprland):
+
+```text
+Usage: voicekey-cli <COMMAND>
+
+Commands:
+  doctor      Diagnose microphone, CPU instruction sets (AVX2/FMA/NEON), and models
+  devices     List all detected audio input devices and identify the system default
+  listen      Interactive one-step microphone test and terminal transcription
+  toggle      Toggle dictation state (start recording if idle, stop & paste if active)
+  paste       Inject text directly into active window with clipboard auto-restore
+  transcribe  Transcribe any 16kHz WAV audio file offline
+```
+
+**Common Examples:**
+```bash
+# Check if your microphone and models are working properly
+voicekey-cli doctor
+
+# Try out a quick microphone recording test in your terminal
+voicekey-cli listen -m base.en
+
+# Bind to a custom hotkey in Sway / Hyprland config:
+# bindsym $mod+d exec voicekey-cli toggle
+```
+</details>
+
+<details>
+<summary><b>Building from Source</b></summary>
+
+If you want to build VoiceKey yourself or contribute to development:
+
+**Requirements:**
+- Rust 1.80+ (`rustup default stable`)
+- C/C++ compiler (`gcc`, `clang`, or MSVC)
+- CMake 3.15+
+
+**Build commands:**
 ```bash
 # Clone the repository
 git clone https://github.com/aryanvasudev/VoiceKey.git
 cd VoiceKey
 
-# Build headless CLI
-cargo build --release -p voicekey-cli
-
 # Build desktop application
 cargo build --release -p voicekey-desktop
 
-# (Optional) Build all distribution bundles (deb, rpm, appimage, nsis, msi)
-cargo install tauri-cli --version "^2.0.0" --locked
-cargo tauri build
-```
+# Build CLI utility
+cargo build --release -p voicekey-cli
 
----
-
-## 🧪 How to Test VoiceKey
-
-You can test VoiceKey immediately using either the headless CLI or the Desktop UI.
-
-### 1. Test Hardware & Audio Configuration
-Run the built-in diagnostic tool to verify microphones, CPU instruction sets, and Whisper models on your system:
-```bash
-cargo run -p voicekey-cli -- doctor
-```
-*Expected output:*
-```
-==============================================
-         VoiceKey Hardware & Engine Doctor    
-==============================================
-1. Audio Subsystem & Microphones:
-   ✓ Found audio input device(s)
-2. CPU SIMD Acceleration Features:
-   - AVX2:  ✓ Enabled
-   - FMA:   ✓ Enabled
-3. Quantized GGML Models on Disk:
-   ✓ Found model(s): ggml-tiny.en.bin
-Diagnosis Summary:
-   ✓ Core DSP, VAD & inference engine compiled natively.
-```
-
-### 2. List Detected Audio Input Devices
-```bash
-cargo run -p voicekey-cli -- devices
-```
-
-### 3. Test Interactive Microphone Recording & Speech Transcription
-Speak into your microphone for a quick live test:
-```bash
-cargo run -p voicekey-cli -- listen -m tiny.en
-```
-Press **Enter** to start recording, speak a sentence, and press **Enter** to stop and transcribe.
-
-### 4. Test Auto-Paste Keystroke Injection
-Test direct text injection into your active window (or terminal):
-```bash
-cargo run -p voicekey-cli -- paste "Hello from VoiceKey!"
-```
-To verify the clipboard content on Linux:
-```bash
-wl-paste
-```
-
-### 5. Launch the Desktop GUI & Overlay
-To launch the full desktop application (System Tray + Floating Recording Pill + Settings window):
-```bash
-cargo run -p voicekey-desktop
-```
-- Click the tray icon to open **Settings & Models**.
-- Download higher-accuracy models (`base.en` or `small.en`) directly within the UI.
-- Use the floating pill to click and dictate or configure your preferred global hotkey.
-
-### 6. Android Core FFI & AAR Packaging
-To cross-compile the native Rust core libraries for Android (`arm64-v8a` and `x86_64`) using `cargo-ndk` and generate foreign language Kotlin bindings via UniFFI:
-```bash
-# Build native libraries (.so) and generate UniFFI Kotlin bindings
-./scripts/build_android_native.sh arm64-v8a x86_64
-
-# Package the Android Archive (.aar) library
-./scripts/package_android_aar.sh
-```
-The resulting `target/voicekey-core.aar` contains:
-- `jni/arm64-v8a/libvoicekey_android_ffi.so` & `jni/x86_64/libvoicekey_android_ffi.so`
-- `classes.jar` & ProGuard rules preserving JNA bindings
-- `AndroidManifest.xml`
-
-### 7. Android Application (.apk) Packaging
-To assemble the complete VoiceKey Android APK distribution bundle with native libraries and resources:
-```bash
-./scripts/package_android_apk.sh
-```
-The resulting `target/voicekey-app-release.apk` packages the `InputMethodService` keyboard, Settings Activity, `VoiceKeyModelManager` with SHA-256 verification, and native dual-ABI inference runtimes (`arm64-v8a` and `x86_64`).
-
-### 8. Run Workspace Test Suite
-Run the unit and integration tests across all workspace crates:
-```bash
+# Run workspace tests
 cargo test --workspace
 ```
 
----
+**Android Native Modules (Optional):**
+```bash
+# Compile native libraries for Android (arm64-v8a & x86_64)
+./scripts/build_android_native.sh arm64-v8a x86_64
 
-## 📂 Project Structure
-
+# Package Android APK
+./scripts/package_android_apk.sh
 ```
+</details>
+
+<details>
+<summary><b>Project Architecture & Folder Structure</b></summary>
+
+```text
 VoiceKey/
-├── .github/workflows/        # CI test matrix & tagged release builder
-│   ├── ci.yml                # Linux, Windows & Android FFI test matrix
-│   └── release.yml           # Automated release asset packaging & publishing
-├── android/                  # Android Gradle project
-│   ├── app/                  # VoiceKey IME voice keyboard app, SettingsActivity & ModelManager
-│   └── voicekey-core/        # AAR library module, Kotlin wrapper & tests
-├── fastlane/                 # App Store & F-Droid distribution metadata
-├── fdroid/                   # F-Droid build recipe & metadata
+├── android/                  # Android Studio project (VoiceKey IME keyboard app & AAR module)
 ├── crates/
-│   ├── voicekey-core/        # Shared cross-platform engine
-│   │   ├── src/audio/        # Capture (cpal), downmixing, rubato resampler, buffer
-│   │   ├── src/engine/       # whisper.cpp GGML quantized inference binding
-│   │   ├── src/vad/          # Energy gating & silence trimming
-│   │   ├── src/input/        # Linux /dev/uinput & Windows SendInput auto-paste
-│   │   └── src/text/         # Normalizer, spoken punctuation, vocabulary biasing
-│   ├── voicekey-android-ffi/ # UniFFI Android FFI cdylib & Kotlin bindgen
-│   ├── voicekey-cli/         # Standalone headless CLI tool (doctor, devices, listen)
-│   └── voicekey-desktop/     # Tauri v2 desktop shell
-│       ├── src/              # Tokio actor state machine, system tray, models manager
-│       ├── ui/               # Floating recording pill & settings web interface
-│       └── tauri.conf.json   # Multi-platform bundle configuration
-└── scripts/
-    ├── build_android_native.sh   # Android NDK cross-compilation & bindgen script
-    ├── package_android_aar.sh    # Production .aar library packaging script
-    ├── package_android_apk.sh    # Production .apk application packaging script
-    ├── cmake/                    # Wrapped Android CMake toolchains
-    ├── 99-voicekey-uinput.rules  # Linux udev rule for non-root uinput access
-    ├── voicekey.desktop          # XDG desktop application entry
-    └── install_linux_desktop.sh  # Automated desktop installation script
+│   ├── voicekey-core/        # Cross-platform audio capture (cpal), VAD, and Whisper GGML engine
+│   ├── voicekey-desktop/     # Tauri v2 desktop shell, floating pill overlay, and tray controller
+│   ├── voicekey-cli/         # Standalone verification, diagnosis, and scripting CLI
+│   └── voicekey-android-ffi/ # UniFFI foreign function interface & Kotlin bindings
+├── scripts/                  # Packaging scripts, udev rules, and desktop installer
+├── install.sh                # Automated all-in-one Linux desktop installer
+└── Cargo.toml                # Rust workspace definition
 ```
-
----
-
-## 📄 License
-
-This project is licensed under the [MIT License](LICENSE).
-
+</details>

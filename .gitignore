@@ -28,3 +28,8 @@ android/.idea/
 .idea/
 .venv/
 __pycache__/
+
+# Local agent & environment tooling
+.agents/
+.gemini/
+.github/hooks/
