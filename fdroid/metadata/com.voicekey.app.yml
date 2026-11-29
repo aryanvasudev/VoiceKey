@@ -25,3 +25,12 @@ Builds:
       - ../../scripts/build_android_native.sh arm64-v8a
     gradle:
       - assembleRelease
+
+  - versionName: 0.2.4
+    versionCode: 6
+    commit: v0.2.4
+    subdir: android/app
+    prebuild:
+      - ../../scripts/build_android_native.sh arm64-v8a
+    gradle:
+      - assembleRelease

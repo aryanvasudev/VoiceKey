@@ -246,7 +246,7 @@ pub fn show_overlay_window(win: &tauri::WebviewWindow) {
         let size = monitor.size();
         let scale = monitor.scale_factor();
         let mon_w = size.width as f64 / scale;
-        let win_w = 320.0;
+        let win_w = 312.0;
         let x = ((mon_w - win_w) / 2.0).max(0.0);
         let y = 32.0;
         (x, y)
