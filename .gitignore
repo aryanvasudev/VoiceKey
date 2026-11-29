@@ -9,6 +9,7 @@ crates/voicekey-desktop/gen/
 release-dist/
 build/
 dist/
+installers/
 
 # Test audio recordings
 *.wav
