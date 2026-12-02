@@ -1,13 +1,13 @@
 //! Tokio actor state machine for VoiceKey desktop lifecycle.
 //!
 //! Lifecycle States:
-//! Idle <-> Recording <-> Transcribing <-> Pasting
+//! Idle <-> Recording <-> Transcribing -> (Refining) -> Pasting
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
-use tokio::sync::{broadcast, mpsc, oneshot, watch, Mutex as AsyncMutex};
+use tokio::sync::{broadcast, mpsc, watch, Mutex as AsyncMutex};
 use tracing::{error, info, warn};
 
 use voicekey_core::audio::{AudioRecorder, AudioRecorderConfig};
@@ -24,6 +24,7 @@ pub enum EngineState {
     Idle,
     Recording,
     Transcribing,
+    Refining,
     Pasting,
 }
 
@@ -33,6 +34,7 @@ impl std::fmt::Display for EngineState {
             Self::Idle => write!(f, "Idle"),
             Self::Recording => write!(f, "Recording..."),
             Self::Transcribing => write!(f, "Transcribing..."),
+            Self::Refining => write!(f, "Refining..."),
             Self::Pasting => write!(f, "Pasting..."),
         }
     }
@@ -57,7 +59,6 @@ pub enum ActorCommand {
     SetModel(String),
     ToggleMute,
     SetMute(bool),
-    GetStatus(oneshot::Sender<EngineStatus>),
     AutoCommit(u64),
     UpdateSettings(Box<crate::settings::SettingsPayload>),
 }
@@ -81,6 +82,7 @@ pub enum OverlayEvent {
 pub struct EngineHandle {
     cmd_tx: mpsc::Sender<ActorCommand>,
     state_rx: watch::Receiver<EngineState>,
+    status_rx: watch::Receiver<EngineStatus>,
     partial_text_rx: watch::Receiver<String>,
     overlay_tx: broadcast::Sender<OverlayEvent>,
 }
@@ -128,12 +130,7 @@ impl EngineHandle {
 
     #[allow(dead_code)]
     pub async fn get_status(&self) -> Option<EngineStatus> {
-        let (tx, rx) = oneshot::channel();
-        if self.cmd_tx.send(ActorCommand::GetStatus(tx)).await.is_ok() {
-            rx.await.ok()
-        } else {
-            None
-        }
+        Some(self.status_rx.borrow().clone())
     }
 
     pub fn subscribe_state(&self) -> watch::Receiver<EngineState> {
@@ -237,13 +234,16 @@ async fn get_or_load_engine(
     }
 
     let path = resolve_model_path(model_name)?;
-    let initial_prompt = if !settings.custom_vocabulary.is_empty() {
-        Some(settings.custom_vocabulary.join(", "))
-    } else {
-        None
+    let initial_prompt = {
+        let mut vocab = voicekey_core::text::VocabularyPrompt::new()
+            .with_base_prompt("The following is a clearly punctuated transcript.");
+        if !settings.custom_vocabulary.is_empty() {
+            vocab.add_hotwords(settings.custom_vocabulary.iter().map(|s| s.as_str()));
+        }
+        Some(vocab.build_prompt())
     };
     let threads = std::thread::available_parallelism()
-        .map(|n| n.get())
+        .map(|n| n.get().clamp(1, 8))
         .unwrap_or(4);
     let cfg = WhisperConfig {
         model_path: path,
@@ -295,12 +295,14 @@ fn notify_desktop(_timeout_ms: &str, _body: String) {}
 
 fn set_engine_state(
     state_tx: &watch::Sender<EngineState>,
+    status_tx: &watch::Sender<EngineStatus>,
     overlay_tx: &broadcast::Sender<OverlayEvent>,
     state: &mut EngineState,
     next: EngineState,
 ) {
     *state = next;
     let _ = state_tx.send(next);
+    status_tx.send_modify(|s| s.state = next);
     let _ = overlay_tx.send(OverlayEvent::State(next));
 }
 
@@ -331,6 +333,12 @@ pub fn spawn_actor_with_settings(
 ) -> EngineHandle {
     let (cmd_tx, mut cmd_rx) = mpsc::channel::<ActorCommand>(32);
     let (state_tx, state_rx) = watch::channel(EngineState::Idle);
+    let (status_tx, status_rx) = watch::channel(EngineStatus {
+        state: EngineState::Idle,
+        model: initial_settings.active_model.clone(),
+        is_muted: false,
+        active_device: initial_settings.audio_device.clone(),
+    });
     let (partial_tx, partial_rx) = watch::channel(String::new());
     let (outcome_tx, _outcome_rx) = watch::channel((0u64, None));
     let (overlay_tx, _) = broadcast::channel::<OverlayEvent>(64);
@@ -440,6 +448,7 @@ pub fn spawn_actor_with_settings(
                             active_recorder = Some(Arc::clone(&rec_arc));
                             set_engine_state(
                                 &state_tx,
+                                &status_tx,
                                 &overlay_tx_for_actor,
                                 &mut state,
                                 EngineState::Recording,
@@ -586,6 +595,7 @@ pub fn spawn_actor_with_settings(
                             );
                             set_engine_state(
                                 &state_tx,
+                                &status_tx,
                                 &overlay_tx_for_actor,
                                 &mut state,
                                 EngineState::Transcribing,
@@ -644,6 +654,7 @@ pub fn spawn_actor_with_settings(
                                 }
                                 set_engine_state(
                                     &state_tx,
+                                    &status_tx,
                                     &overlay_tx_for_actor,
                                     &mut state,
                                     EngineState::Idle,
@@ -709,6 +720,7 @@ pub fn spawn_actor_with_settings(
                                 }
                                 set_engine_state(
                                     &state_tx,
+                                    &status_tx,
                                     &overlay_tx_for_actor,
                                     &mut state,
                                     EngineState::Idle,
@@ -746,6 +758,7 @@ pub fn spawn_actor_with_settings(
                                     );
                                     set_engine_state(
                                         &state_tx,
+                                        &status_tx,
                                         &overlay_tx_for_actor,
                                         &mut state,
                                         EngineState::Idle,
@@ -776,6 +789,7 @@ pub fn spawn_actor_with_settings(
                                     );
                                     set_engine_state(
                                         &state_tx,
+                                        &status_tx,
                                         &overlay_tx_for_actor,
                                         &mut state,
                                         EngineState::Idle,
@@ -796,6 +810,7 @@ pub fn spawn_actor_with_settings(
                                     );
                                     set_engine_state(
                                         &state_tx,
+                                        &status_tx,
                                         &overlay_tx_for_actor,
                                         &mut state,
                                         EngineState::Idle,
@@ -810,16 +825,6 @@ pub fn spawn_actor_with_settings(
                             );
 
                             if !result.text.trim().is_empty() {
-                                set_engine_state(
-                                    &state_tx,
-                                    &overlay_tx_for_actor,
-                                    &mut state,
-                                    EngineState::Pasting,
-                                );
-                                voicekey_core::audio::play_sound_cue(
-                                    voicekey_core::audio::SoundCue::Complete,
-                                );
-
                                 // Use actor settings snapshot for debounce delay & LLM configuration
                                 let settings_clone = settings.clone();
                                 let text_to_transform = result.text.clone();
@@ -827,8 +832,17 @@ pub fn spawn_actor_with_settings(
                                     || voicekey_core::llm::parse_spoken_command(&text_to_transform)
                                         .is_some();
 
-                                let resolved_llm = if needs_llm {
-                                    if settings_clone.llm_provider != "custom" {
+                                let text_to_paste = if needs_llm {
+                                    info!("State transition: Transcribing -> Refining (Smart Cleanup)");
+                                    set_engine_state(
+                                        &state_tx,
+                                        &status_tx,
+                                        &overlay_tx_for_actor,
+                                        &mut state,
+                                        EngineState::Refining,
+                                    );
+
+                                    let resolved_llm = if settings_clone.llm_provider != "custom" {
                                         if crate::llm_models::resolve_llm_model_path(
                                             &settings_clone.llm_model_id,
                                         )
@@ -854,49 +868,61 @@ pub fn spawn_actor_with_settings(
                                             settings_clone.llm_endpoint.clone(),
                                             settings_clone.llm_model.clone(),
                                         ))
-                                    }
+                                    };
+
+                                    tokio::task::spawn_blocking(move || {
+                                        let forced_mode = if settings_clone.llm_enabled {
+                                            match settings_clone.llm_transform_mode.as_str() {
+                                                "auto" => Some(voicekey_core::llm::LlmTransformMode::SmartAuto),
+                                                "bullets" => Some(voicekey_core::llm::LlmTransformMode::BulletPoints),
+                                                "clean" => Some(voicekey_core::llm::LlmTransformMode::CleanTranscript),
+                                                "professional" => Some(voicekey_core::llm::LlmTransformMode::ProfessionalTone),
+                                                "casual" => Some(voicekey_core::llm::LlmTransformMode::CasualTone),
+                                                "code" => Some(voicekey_core::llm::LlmTransformMode::VoiceToCode),
+                                                _ => Some(voicekey_core::llm::LlmTransformMode::SmartAuto),
+                                            }
+                                        } else {
+                                            None
+                                        };
+
+                                        let client = if let Some((endpoint, model)) = resolved_llm {
+                                            let cfg = voicekey_core::llm::LlmConfig {
+                                                enabled: true,
+                                                endpoint,
+                                                model,
+                                                api_type: voicekey_core::llm::LlmApiType::OpenAiCompatible,
+                                                timeout_ms: 15_000,
+                                                temperature: 0.1,
+                                                max_tokens: 512,
+                                            };
+                                            Some(voicekey_core::llm::HttpLlmClient::new(cfg))
+                                        } else {
+                                            None
+                                        };
+
+                                        voicekey_core::llm::process_with_llm(
+                                            &text_to_transform,
+                                            forced_mode,
+                                            client.as_ref().map(|c| c as &dyn voicekey_core::llm::LlmClient),
+                                        )
+                                        .unwrap_or(text_to_transform)
+                                    })
+                                    .await
+                                    .unwrap_or_else(|_| result.text.clone())
                                 } else {
-                                    None
+                                    text_to_transform
                                 };
 
-                                let text_to_paste = tokio::task::spawn_blocking(move || {
-                                    let forced_mode = if settings_clone.llm_enabled {
-                                        match settings_clone.llm_transform_mode.as_str() {
-                                            "bullets" => Some(voicekey_core::llm::LlmTransformMode::BulletPoints),
-                                            "clean" => Some(voicekey_core::llm::LlmTransformMode::CleanTranscript),
-                                            "professional" => Some(voicekey_core::llm::LlmTransformMode::ProfessionalTone),
-                                            "casual" => Some(voicekey_core::llm::LlmTransformMode::CasualTone),
-                                            "code" => Some(voicekey_core::llm::LlmTransformMode::VoiceToCode),
-                                            _ => None,
-                                        }
-                                    } else {
-                                        None
-                                    };
-
-                                    let client = if let Some((endpoint, model)) = resolved_llm {
-                                        let cfg = voicekey_core::llm::LlmConfig {
-                                            enabled: true,
-                                            endpoint,
-                                            model,
-                                            api_type: voicekey_core::llm::LlmApiType::OpenAiCompatible,
-                                            timeout_ms: 15_000,
-                                            temperature: 0.1,
-                                            max_tokens: 256,
-                                        };
-                                        Some(voicekey_core::llm::HttpLlmClient::new(cfg))
-                                    } else {
-                                        None
-                                    };
-
-                                    voicekey_core::llm::process_with_llm(
-                                        &text_to_transform,
-                                        forced_mode,
-                                        client.as_ref().map(|c| c as &dyn voicekey_core::llm::LlmClient),
-                                    )
-                                    .unwrap_or(text_to_transform)
-                                })
-                                .await
-                                .unwrap_or_else(|_| result.text.clone());
+                                set_engine_state(
+                                    &state_tx,
+                                    &status_tx,
+                                    &overlay_tx_for_actor,
+                                    &mut state,
+                                    EngineState::Pasting,
+                                );
+                                voicekey_core::audio::play_sound_cue(
+                                    voicekey_core::audio::SoundCue::Complete,
+                                );
 
                                 let paste_text = text_to_paste.clone();
                                 let delay_ms = settings.clipboard_delay_ms;
@@ -986,17 +1012,21 @@ pub fn spawn_actor_with_settings(
 
                             set_engine_state(
                                 &state_tx,
+                                &status_tx,
                                 &overlay_tx_for_actor,
                                 &mut state,
                                 EngineState::Idle,
                             );
                         }
-                        EngineState::Transcribing | EngineState::Pasting => {
+                        EngineState::Transcribing
+                        | EngineState::Refining
+                        | EngineState::Pasting => {
                             info!("Toggle received during {:?}; returning to Idle.", state);
                             current_session_id = current_session_id.wrapping_add(1);
                             let _ = partial_tx.send(String::new());
                             set_engine_state(
                                 &state_tx,
+                                &status_tx,
                                 &overlay_tx_for_actor,
                                 &mut state,
                                 EngineState::Idle,
@@ -1020,6 +1050,7 @@ pub fn spawn_actor_with_settings(
                         }
                         set_engine_state(
                             &state_tx,
+                            &status_tx,
                             &overlay_tx_for_actor,
                             &mut state,
                             EngineState::Idle,
@@ -1029,6 +1060,7 @@ pub fn spawn_actor_with_settings(
                 ActorCommand::SetModel(new_model) => {
                     info!("Switched active Whisper model to: {}", new_model);
                     model_name = new_model;
+                    status_tx.send_modify(|s| s.model = model_name.clone());
                     config_gen.fetch_add(1, Ordering::SeqCst);
                     let mut guard = cached_engine.lock().await;
                     *guard = None;
@@ -1048,6 +1080,10 @@ pub fn spawn_actor_with_settings(
                         *guard = None;
                     }
                     settings = *new_settings;
+                    status_tx.send_modify(|s| {
+                        s.model = model_name.clone();
+                        s.active_device = settings.audio_device.clone();
+                    });
                 }
                 ActorCommand::ToggleMute | ActorCommand::SetMute(_) => {
                     is_muted = match cmd {
@@ -1055,6 +1091,7 @@ pub fn spawn_actor_with_settings(
                         ActorCommand::SetMute(muted) => muted,
                         _ => unreachable!(),
                     };
+                    status_tx.send_modify(|s| s.is_muted = is_muted);
                     let _ = partial_tx.send(String::new());
                     info!("Microphone mute state changed: is_muted={}", is_muted);
                     if is_muted {
@@ -1068,20 +1105,13 @@ pub fn spawn_actor_with_settings(
                             }
                             set_engine_state(
                                 &state_tx,
+                                &status_tx,
                                 &overlay_tx_for_actor,
                                 &mut state,
                                 EngineState::Idle,
                             );
                         }
                     }
-                }
-                ActorCommand::GetStatus(reply_tx) => {
-                    let _ = reply_tx.send(EngineStatus {
-                        state,
-                        model: model_name.clone(),
-                        is_muted,
-                        active_device: settings.audio_device.clone(),
-                    });
                 }
             }
         }
@@ -1090,6 +1120,7 @@ pub fn spawn_actor_with_settings(
     EngineHandle {
         cmd_tx,
         state_rx,
+        status_rx,
         partial_text_rx: partial_rx,
         overlay_tx,
     }

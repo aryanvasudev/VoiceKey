@@ -29,6 +29,10 @@ pub fn process_with_llm(
     client: Option<&dyn LlmClient>,
 ) -> Result<String> {
     let (mode, payload, custom_instruction) = match forced_mode {
+        Some(LlmTransformMode::SmartAuto) => match parse_spoken_command(raw_text) {
+            Some(cmd) => (cmd.mode, cmd.payload, cmd.custom_instruction),
+            None => (LlmTransformMode::SmartAuto, raw_text.to_string(), None),
+        },
         Some(m) => (m, raw_text.to_string(), None),
         None => match parse_spoken_command(raw_text) {
             Some(cmd) => (cmd.mode, cmd.payload, cmd.custom_instruction),
@@ -99,5 +103,24 @@ mod tests {
         let res = process_with_llm(text, Some(LlmTransformMode::CleanTranscript), None)
             .expect("processing succeeds");
         assert_eq!(res, "I was thinking that maybe we should go");
+    }
+
+    #[test]
+    fn test_smart_auto_numbered_list_and_command_override() {
+        let list = "one buy groceries two complete syllabus three open antigravity";
+        let res = process_with_llm(list, Some(LlmTransformMode::SmartAuto), None)
+            .expect("processing succeeds");
+        assert_eq!(
+            res,
+            "1. Buy groceries\n2. Complete syllabus\n3. Open antigravity"
+        );
+
+        let cmd = "voiceky bullets one buy groceries two complete syllabus three open antigravity";
+        let bullet_res = process_with_llm(cmd, Some(LlmTransformMode::SmartAuto), None)
+            .expect("processing succeeds");
+        assert_eq!(
+            bullet_res,
+            "- Buy groceries\n- Complete syllabus\n- Open antigravity"
+        );
     }
 }

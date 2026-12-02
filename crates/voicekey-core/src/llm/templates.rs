@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 /// Pre-defined transformation modes supported by the Micro-LLM engine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LlmTransformMode {
+    /// Intelligent auto-cleanup: fixes punctuation/grammar/typos, strips fillers, and formats spoken lists.
+    SmartAuto,
     /// Natural clean-up: strips filler words ("uh", "um", "like"), fixes stutters and false starts.
     CleanTranscript,
     /// Converts freeform ideas into a crisp markdown bulleted list.
@@ -27,15 +29,26 @@ impl LlmTransformMode {
     /// Return the system prompt for the given transform mode.
     pub fn system_prompt(&self) -> &'static str {
         match self {
+            Self::SmartAuto => {
+                "You are an ultra-fast, intelligent dictation editor. Clean up the raw spoken transcript: \
+                 fix grammar, spelling, capitalization, and missing punctuation; remove filler words \
+                 (uh, um, like, you know), stutters, and false starts. If the speaker is dictating a \
+                 numbered or sequential list (e.g. 'one ... two ... three ...' or 'first ... second ...'), \
+                 format it as a clean numbered list ('1. ...', '2. ...') without keeping the spoken number words. \
+                 Keep the speaker's exact meaning and words otherwise. \
+                 Output ONLY the final text with no commentary, preamble, or quotes."
+            }
             Self::CleanTranscript => {
                 "You are an ultra-fast text editor. Your task is to clean up a raw spoken transcript. \
                  Remove filler words (uh, um, like, you know), false starts, and repeated words. \
-                 Fix punctuation and sentence flow, but do NOT add commentary, explanations, or quotes. \
+                 Fix punctuation, capitalization, and sentence flow, but do NOT add commentary, explanations, or quotes. \
                  Output ONLY the cleaned text."
             }
             Self::BulletPoints => {
-                "You are an ultra-fast text formatter. Your task is to turn the spoken input into a clean, \
-                 concise markdown bullet point list. Each item should start with '- '. \
+                "You are an ultra-fast text formatter. Turn the spoken input into a clean, \
+                 concise markdown bullet point list where each item starts with '- '. \
+                 If the input contains spoken list markers like 'one', 'two', 'three', 'first', 'second', '1.', or '2.', \
+                 remove those markers from each item. Fix spelling, capitalization, and punctuation. \
                  Do NOT add commentary, explanations, intros, or markdown backticks. \
                  Output ONLY the bullet points."
             }
@@ -179,6 +192,8 @@ fn strip_ascii_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
     if rest.is_empty()
         || rest.starts_with(':')
         || rest.starts_with(',')
+        || rest.starts_with('.')
+        || rest.starts_with('-')
         || rest.starts_with(char::is_whitespace)
     {
         Some(rest)
@@ -188,11 +203,20 @@ fn strip_ascii_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
 }
 
 fn strip_spoken_prefix(text: &str) -> Option<&str> {
-    for prefix in ["voicekey", "voice key", "vk"] {
+    for prefix in [
+        "voicekey",
+        "voice key",
+        "voice-key",
+        "voiceky",
+        "voice ki",
+        "vk",
+    ] {
         if let Some(rest) = strip_ascii_prefix_ci(text, prefix) {
             return Some(
-                rest.trim_start_matches(|c: char| c == ':' || c == ',' || c.is_whitespace())
-                    .trim(),
+                rest.trim_start_matches(|c: char| {
+                    c == ':' || c == ',' || c == '.' || c == '-' || c.is_whitespace()
+                })
+                .trim(),
             );
         }
     }
@@ -203,9 +227,11 @@ fn strip_command_keyword(original_str: &str, keywords: &[&str]) -> Option<String
     for kw in keywords {
         if let Some(next) = strip_ascii_prefix_ci(original_str, kw) {
             return Some(
-                next.trim_start_matches(|c: char| c == ':' || c == ',' || c.is_whitespace())
-                    .trim()
-                    .to_string(),
+                next.trim_start_matches(|c: char| {
+                    c == ':' || c == ',' || c == '.' || c == '-' || c.is_whitespace()
+                })
+                .trim()
+                .to_string(),
             );
         }
     }
@@ -281,5 +307,22 @@ mod tests {
         let cmd = parse_spoken_command("VoiceKey clean: İstanbul K temperature").unwrap();
         assert_eq!(cmd.mode, LlmTransformMode::CleanTranscript);
         assert_eq!(cmd.payload, "İstanbul K temperature");
+    }
+
+    #[test]
+    fn test_fuzzy_prefix_and_period_separators() {
+        let cmd = parse_spoken_command(
+            "voiceky bullets one buy groceries two complete syllabus three open antigravity",
+        )
+        .unwrap();
+        assert_eq!(cmd.mode, LlmTransformMode::BulletPoints);
+        assert_eq!(
+            cmd.payload,
+            "one buy groceries two complete syllabus three open antigravity"
+        );
+
+        let cmd2 = parse_spoken_command("VoiceKey. Bullets. buy milk, call John").unwrap();
+        assert_eq!(cmd2.mode, LlmTransformMode::BulletPoints);
+        assert_eq!(cmd2.payload, "buy milk, call John");
     }
 }

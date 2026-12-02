@@ -104,6 +104,14 @@
       border-color: rgba(228, 87, 46, 0.65);
     }
 
+    .pill-card.state-transcribing {
+      border-color: rgba(233, 196, 106, 0.45);
+    }
+
+    .pill-card.state-refining {
+      border-color: rgba(114, 196, 154, 0.55);
+    }
+
     .pill-card.state-error {
       border-color: rgba(228, 87, 46, 0.85);
     }
@@ -138,6 +146,15 @@
     .status-dot.transcribing {
       background: #E9C46A;
       opacity: 1;
+      box-shadow: 0 0 0 2px rgba(233, 196, 106, 0.22);
+      animation: pill-pulse-soft 1.5s ease-in-out infinite;
+    }
+
+    .status-dot.refining {
+      background: #72C49A;
+      opacity: 1;
+      box-shadow: 0 0 0 3px rgba(114, 196, 154, 0.26);
+      animation: pill-pulse-mint 1.4s ease-in-out infinite;
     }
 
     .status-dot.pasting {
@@ -153,6 +170,16 @@
     @keyframes pill-pulse {
       0%, 100% { transform: scale(1); box-shadow: 0 0 0 2px rgba(228, 87, 46, 0.28); }
       50% { transform: scale(1.18); box-shadow: 0 0 0 5px rgba(228, 87, 46, 0.14); }
+    }
+
+    @keyframes pill-pulse-soft {
+      0%, 100% { transform: scale(1); box-shadow: 0 0 0 2px rgba(233, 196, 106, 0.22); }
+      50% { transform: scale(1.12); box-shadow: 0 0 0 4px rgba(233, 196, 106, 0.1); }
+    }
+
+    @keyframes pill-pulse-mint {
+      0%, 100% { transform: scale(1); box-shadow: 0 0 0 2px rgba(114, 196, 154, 0.26); }
+      50% { transform: scale(1.15); box-shadow: 0 0 0 5px rgba(114, 196, 154, 0.12); }
     }
 
     .pill-info {
@@ -212,9 +239,35 @@
     .waveform.active .waveform-bar:nth-child(4) { animation-delay: 0.36s; }
     .waveform.active .waveform-bar:nth-child(5) { animation-delay: 0.18s; }
 
+    .waveform.processing .waveform-bar {
+      background: #E9C46A;
+      animation: wave-think 0.9s ease-in-out infinite alternate;
+    }
+
+    .waveform.refining .waveform-bar {
+      background: #72C49A;
+      animation: wave-think 0.85s ease-in-out infinite alternate;
+    }
+
+    .waveform.processing .waveform-bar:nth-child(1),
+    .waveform.refining .waveform-bar:nth-child(1) { animation-delay: 0.00s; }
+    .waveform.processing .waveform-bar:nth-child(2),
+    .waveform.refining .waveform-bar:nth-child(2) { animation-delay: 0.14s; }
+    .waveform.processing .waveform-bar:nth-child(3),
+    .waveform.refining .waveform-bar:nth-child(3) { animation-delay: 0.28s; }
+    .waveform.processing .waveform-bar:nth-child(4),
+    .waveform.refining .waveform-bar:nth-child(4) { animation-delay: 0.42s; }
+    .waveform.processing .waveform-bar:nth-child(5),
+    .waveform.refining .waveform-bar:nth-child(5) { animation-delay: 0.56s; }
+
     @keyframes wave-bar {
       0% { height: 4px; }
       100% { height: 15px; }
+    }
+
+    @keyframes wave-think {
+      0% { height: 4px; opacity: 0.42; }
+      100% { height: 10px; opacity: 0.95; }
     }
 
     .pill-actions {
@@ -1227,7 +1280,7 @@
                 <p class="field-desc">Choose how VoiceKey formats your text when Smart Cleanup is turned on.</p>
                 <div class="select-wrap">
                   <select id="llm-mode-select">
-                    <option value="auto">Auto (Only rewrite when you say a command like "VoiceKey bullets:")</option>
+                    <option value="auto">Auto (Smart cleanup, punctuation, and auto-detect lists &amp; voice commands)</option>
                     <option value="clean">Clean up filler words and false starts</option>
                     <option value="bullets">Format as a bullet list</option>
                     <option value="professional">Work message (clear and polite)</option>
@@ -1320,7 +1373,8 @@
     const MODEL_FRIENDLY_NAMES = {
       "tiny.en": "Fast",
       "base.en": "Balanced",
-      "small.en": "Precise"
+      "small.en": "Precise",
+      "large-v3-turbo-q5_0": "Turbo (Best Accuracy)"
     };
 
     let currentSettings = {
@@ -1460,7 +1514,7 @@
 
     function setPillCardState(stateClass) {
       if (!pillCard) return;
-      pillCard.classList.remove("state-recording", "state-error");
+      pillCard.classList.remove("state-recording", "state-transcribing", "state-refining", "state-error");
       if (stateClass) pillCard.classList.add(stateClass);
     }
 
@@ -1562,10 +1616,21 @@
       } else if (state === "transcribing") {
         if (hideTimeout) { clearTimeout(hideTimeout); hideTimeout = null; }
         pillDot.className = "status-dot transcribing";
-        setPillCardState("");
+        setPillCardState("state-transcribing");
         pillTitle.innerText = "Transcribing...";
         pillTimer.innerText = friendlyModelName(model);
-        waveform.className = "waveform";
+        waveform.className = "waveform processing";
+        btnStop.style.display = "none";
+        btnCancel.style.display = "none";
+        clearInterval(timerInterval);
+        recordingStartTime = null;
+      } else if (state === "refining") {
+        if (hideTimeout) { clearTimeout(hideTimeout); hideTimeout = null; }
+        pillDot.className = "status-dot refining";
+        setPillCardState("state-refining");
+        pillTitle.innerText = "Refining...";
+        pillTimer.innerText = "Smart Cleanup";
+        waveform.className = "waveform refining";
         btnStop.style.display = "none";
         btnCancel.style.display = "none";
         clearInterval(timerInterval);

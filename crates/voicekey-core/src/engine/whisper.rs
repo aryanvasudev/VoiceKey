@@ -145,10 +145,15 @@ impl WhisperEngine {
             .create_state()
             .map_err(|e| CoreError::Whisper(format!("Failed to create Whisper state: {e}")))?;
 
-        let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
+        let mut params = FullParams::new(SamplingStrategy::BeamSearch {
+            beam_size: 3,
+            patience: -1.0,
+        });
         params.set_n_threads(self.config.threads.clamp(1, 64) as i32);
         params.set_translate(self.config.translate);
         params.set_temperature(self.config.temperature);
+        params.set_suppress_blank(true);
+        params.set_suppress_nst(true);
         params.set_print_special(false);
         params.set_print_progress(false);
         params.set_print_realtime(false);

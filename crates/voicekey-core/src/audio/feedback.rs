@@ -72,7 +72,7 @@ pub fn play_sound_cue(cue: SoundCue) {
 #[cfg(any(target_os = "windows", test))]
 const SAMPLE_RATE: u32 = 44_100;
 
-#[cfg(any(target_os = "windows", test))]
+#[cfg(target_os = "windows")]
 fn cached_cue_wav(cue: SoundCue) -> &'static [u8] {
     use std::sync::OnceLock;
 

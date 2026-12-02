@@ -105,7 +105,19 @@ pub fn get_available_presets() -> Vec<ModelPreset> {
             expected_sha256: "c6138d6d58ecc8322097e0f987c32f1be8bb0a18532a3f88f734d1bbf9c41e5d"
                 .into(),
             size_bytes: 487_614_201,
-            description: "Best accuracy for specialized terms, names, and longer sentences.".into(),
+            description: "Good accuracy for everyday terms, names, and longer sentences.".into(),
+        },
+        ModelPreset {
+            id: "large-v3-turbo-q5_0".into(),
+            name: "Turbo (Best Accuracy)".into(),
+            filename: "ggml-large-v3-turbo-q5_0.bin".into(),
+            url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin"
+                .into(),
+            expected_sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2"
+                .into(),
+            size_bytes: 574_041_195,
+            description: "Modern Whisper Large v3 Turbo: dramatically better accuracy, punctuation, and names at fast speed."
+                .into(),
         },
     ]
 }
@@ -438,10 +450,11 @@ mod tests {
     #[test]
     fn test_presets_exist_and_valid() {
         let presets = get_available_presets();
-        assert_eq!(presets.len(), 3);
+        assert_eq!(presets.len(), 4);
         assert!(presets.iter().any(|p| p.id == "tiny.en"));
         assert!(presets.iter().any(|p| p.id == "base.en"));
         assert!(presets.iter().any(|p| p.id == "small.en"));
+        assert!(presets.iter().any(|p| p.id == "large-v3-turbo-q5_0"));
 
         for p in presets {
             assert!(!p.url.is_empty());

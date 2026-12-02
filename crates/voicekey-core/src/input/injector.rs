@@ -89,6 +89,36 @@ impl KeyInjector {
         result
     }
 
+    /// Check if any common hotkey trigger or modifier key is currently held down on Windows.
+    /// Used as a fallback to detect key release in hold-to-talk mode if `WM_HOTKEY` misses key-up.
+    pub fn any_hotkey_key_down() -> bool {
+        #[cfg(target_os = "windows")]
+        {
+            use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+                GetAsyncKeyState, VK_F9, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_RCONTROL,
+                VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SPACE,
+            };
+            let keys = [
+                VK_LSHIFT,
+                VK_RSHIFT,
+                VK_LMENU,
+                VK_RMENU,
+                VK_LWIN,
+                VK_RWIN,
+                VK_LCONTROL,
+                VK_RCONTROL,
+                VK_SPACE,
+                VK_F9,
+            ];
+            keys.iter()
+                .any(|&vk| unsafe { (GetAsyncKeyState(vk as i32) as u16 & 0x8000) != 0 })
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            false
+        }
+    }
+
     /// Eagerly initialize the hardware keystroke injector virtual device.
     pub fn init() {
         #[cfg(target_os = "linux")]
@@ -225,13 +255,14 @@ impl KeyInjector {
     }
 
     /// Eagerly remember the active foreground window handle on Windows prior to recording/overlay.
-    /// Ignores VoiceKey's own windows so clicking or showing the overlay never clobbers the paste target.
+    /// Ignores VoiceKey's own windows and Windows taskbar/tray windows so clicking the tray or
+    /// showing the overlay never clobbers the paste target.
     pub fn remember_active_window() {
         #[cfg(target_os = "windows")]
         {
             use windows_sys::Win32::System::Threading::GetCurrentProcessId;
             use windows_sys::Win32::UI::WindowsAndMessaging::{
-                GetForegroundWindow, GetWindowThreadProcessId,
+                GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId,
             };
             unsafe {
                 let hwnd = GetForegroundWindow();
@@ -239,6 +270,21 @@ impl KeyInjector {
                     let mut pid: u32 = 0;
                     GetWindowThreadProcessId(hwnd, &mut pid);
                     if pid != GetCurrentProcessId() {
+                        let mut class_buf = [0u16; 64];
+                        let len =
+                            GetClassNameW(hwnd, class_buf.as_mut_ptr(), class_buf.len() as i32);
+                        if len > 0 {
+                            let class_name = String::from_utf16_lossy(&class_buf[..len as usize]);
+                            if matches!(
+                                class_name.as_str(),
+                                "Shell_TrayWnd"
+                                    | "Shell_SecondaryTrayWnd"
+                                    | "NotifyIconOverflowWindow"
+                                    | "TopLevelWindowForOverflowXamlIsland"
+                            ) {
+                                return;
+                            }
+                        }
                         LAST_TARGET_WINDOW
                             .store(hwnd as isize, std::sync::atomic::Ordering::SeqCst);
                     }
@@ -262,51 +308,79 @@ impl KeyInjector {
     pub fn restore_active_window() {
         #[cfg(target_os = "windows")]
         {
-            use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
-            use windows_sys::Win32::UI::WindowsAndMessaging::{
-                BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, IsIconic,
-                IsWindow, SetForegroundWindow, ShowWindow, SW_RESTORE,
-            };
-            let target = LAST_TARGET_WINDOW.load(std::sync::atomic::Ordering::SeqCst);
-            if target == 0 || unsafe { IsWindow(target as _) } == 0 {
-                return;
-            }
-            let cur = unsafe { GetForegroundWindow() };
-            if cur as isize == target {
-                return;
-            }
-            unsafe {
-                if IsIconic(target as _) != 0 {
-                    ShowWindow(target as _, SW_RESTORE);
-                }
-                let target_thread = GetWindowThreadProcessId(target as _, std::ptr::null_mut());
-                let cur_fg_thread = if !cur.is_null() {
-                    GetWindowThreadProcessId(cur, std::ptr::null_mut())
-                } else {
-                    0
-                };
-                let self_thread = GetCurrentThreadId();
-
-                let attached_self = target_thread != 0
-                    && target_thread != self_thread
-                    && AttachThreadInput(self_thread, target_thread, 1) != 0;
-                let attached_fg = cur_fg_thread != 0
-                    && cur_fg_thread != target_thread
-                    && cur_fg_thread != self_thread
-                    && AttachThreadInput(cur_fg_thread, target_thread, 1) != 0;
-
-                BringWindowToTop(target as _);
-                SetForegroundWindow(target as _);
-
-                if attached_fg {
-                    AttachThreadInput(cur_fg_thread, target_thread, 0);
-                }
-                if attached_self {
-                    AttachThreadInput(self_thread, target_thread, 0);
-                }
-            }
-            std::thread::sleep(std::time::Duration::from_millis(60));
+            let _ = Self::restore_active_window_checked();
         }
+    }
+
+    #[cfg(target_os = "windows")]
+    fn restore_active_window_checked() -> Result<(), CoreError> {
+        use windows_sys::Win32::System::Threading::{
+            AttachThreadInput, GetCurrentProcessId, GetCurrentThreadId,
+        };
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, IsIconic, IsWindow,
+            SetForegroundWindow, ShowWindow, SW_RESTORE,
+        };
+        let target = LAST_TARGET_WINDOW.load(std::sync::atomic::Ordering::SeqCst);
+        let cur = unsafe { GetForegroundWindow() };
+        if target == 0 || unsafe { IsWindow(target as _) } == 0 {
+            if !cur.is_null() {
+                let mut pid: u32 = 0;
+                unsafe { GetWindowThreadProcessId(cur, &mut pid) };
+                if pid != unsafe { GetCurrentProcessId() } {
+                    return Ok(());
+                }
+            }
+            return Err(CoreError::Input(
+                "No external target window focused for paste".into(),
+            ));
+        }
+        if cur as isize == target {
+            return Ok(());
+        }
+        unsafe {
+            if IsIconic(target as _) != 0 {
+                ShowWindow(target as _, SW_RESTORE);
+            }
+            let target_thread = GetWindowThreadProcessId(target as _, std::ptr::null_mut());
+            let cur_fg_thread = if !cur.is_null() {
+                GetWindowThreadProcessId(cur, std::ptr::null_mut())
+            } else {
+                0
+            };
+            let self_thread = GetCurrentThreadId();
+
+            let attached_self = target_thread != 0
+                && target_thread != self_thread
+                && AttachThreadInput(self_thread, target_thread, 1) != 0;
+            let attached_fg = cur_fg_thread != 0
+                && cur_fg_thread != target_thread
+                && cur_fg_thread != self_thread
+                && AttachThreadInput(cur_fg_thread, target_thread, 1) != 0;
+
+            BringWindowToTop(target as _);
+            SetForegroundWindow(target as _);
+
+            if attached_fg {
+                AttachThreadInput(cur_fg_thread, target_thread, 0);
+            }
+            if attached_self {
+                AttachThreadInput(self_thread, target_thread, 0);
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(60));
+
+        let fg_after = unsafe { GetForegroundWindow() };
+        if !fg_after.is_null() {
+            let mut pid: u32 = 0;
+            unsafe { GetWindowThreadProcessId(fg_after, &mut pid) };
+            if pid == unsafe { GetCurrentProcessId() } {
+                return Err(CoreError::Input(
+                    "Could not restore focus from VoiceKey to target window".into(),
+                ));
+            }
+        }
+        Ok(())
     }
 
     #[cfg(target_os = "windows")]
@@ -381,7 +455,7 @@ impl KeyInjector {
             }
         }
 
-        Self::restore_active_window();
+        Self::restore_active_window_checked()?;
 
         // 1. Wait briefly for user to release stop-hotkey keys so physical key-up doesn't race Ctrl+V.
         let tracked_keys = [
@@ -408,6 +482,13 @@ impl KeyInjector {
         }
 
         // Release any still-held modifiers cleanly prior to injecting the paste chord.
+        // If Alt is still down, tap Ctrl around releasing Alt so Windows does not activate the menu bar.
+        let alt_down = [VK_LMENU, VK_RMENU]
+            .iter()
+            .any(|&vk| unsafe { (GetAsyncKeyState(vk as i32) as u16 & 0x8000) != 0 });
+        if alt_down {
+            let _ = Self::send_inputs(&[Self::make_key_input(VK_CONTROL, 0)], "suppress alt menu");
+        }
         let mut released_any = false;
         for mod_vk in [
             VK_LSHIFT,
@@ -424,6 +505,13 @@ impl KeyInjector {
                 let _ = Self::send_inputs(&release, "release held modifier");
                 released_any = true;
             }
+        }
+        if alt_down {
+            let _ = Self::send_inputs(
+                &[Self::make_key_input(VK_CONTROL, KEYEVENTF_KEYUP)],
+                "release alt-menu ctrl",
+            );
+            released_any = true;
         }
         if released_any {
             std::thread::sleep(std::time::Duration::from_millis(15));

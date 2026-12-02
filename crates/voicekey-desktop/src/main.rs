@@ -32,7 +32,20 @@ fn main() {
         }
     }
 
-    tracing_subscriber::fmt::init();
+    let log_file = dirs::data_dir()
+        .map(|d| d.join("voicekey"))
+        .and_then(|dir| {
+            std::fs::create_dir_all(&dir).ok()?;
+            std::fs::File::create(dir.join("voicekey.log")).ok()
+        });
+    if let Some(file) = log_file {
+        let _ = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(Mutex::new(file))
+            .try_init();
+    } else {
+        let _ = tracing_subscriber::fmt().try_init();
+    }
     info!(
         "Starting VoiceKey Desktop Shell v{}",
         env!("CARGO_PKG_VERSION")
@@ -131,6 +144,25 @@ fn main() {
                             voicekey_core::KeyInjector::remember_active_window();
                             if is_hold_to_talk {
                                 engine_for_hotkey.try_start();
+                                #[cfg(target_os = "windows")]
+                                {
+                                    let held_ref = Arc::clone(&hotkey_held);
+                                    let eng_ref = engine_for_hotkey.clone();
+                                    tauri::async_runtime::spawn(async move {
+                                        tokio::time::sleep(std::time::Duration::from_millis(80))
+                                            .await;
+                                        while held_ref.load(Ordering::SeqCst) {
+                                            if !voicekey_core::KeyInjector::any_hotkey_key_down() {
+                                                if held_ref.swap(false, Ordering::SeqCst) {
+                                                    eng_ref.try_stop();
+                                                }
+                                                break;
+                                            }
+                                            tokio::time::sleep(std::time::Duration::from_millis(40))
+                                                .await;
+                                        }
+                                    });
+                                }
                             } else {
                                 engine_for_hotkey.try_toggle();
                             }
@@ -156,6 +188,15 @@ fn main() {
         })
         .setup(move |app| {
             let handle = app.handle();
+
+            if let Ok(app_icon) = tauri::image::Image::from_bytes(include_bytes!("../icons/icon.png")) {
+                if let Some(win) = handle.get_webview_window("settings") {
+                    let _ = win.set_icon(app_icon.clone());
+                }
+                if let Some(win) = handle.get_webview_window("overlay") {
+                    let _ = win.set_icon(app_icon);
+                }
+            }
 
             let initial_settings = crate::settings::load_settings();
             crate::commands::register_configured_shortcuts(handle, &initial_settings.hotkey_binding);
@@ -196,13 +237,15 @@ fn main() {
                                         }
                                     }
                                     crate::state::EngineState::Transcribing
+                                    | crate::state::EngineState::Refining
                                     | crate::state::EngineState::Pasting => {
                                         hide_gen_for_overlay.fetch_add(1, Ordering::SeqCst);
                                     }
                                     crate::state::EngineState::Idle => {
                                         let delay_ms = match prev_state {
                                             crate::state::EngineState::Pasting => 1300,
-                                            crate::state::EngineState::Transcribing => 2000,
+                                            crate::state::EngineState::Transcribing
+                                            | crate::state::EngineState::Refining => 2000,
                                             _ => 0,
                                         };
                                         if delay_ms == 0 {

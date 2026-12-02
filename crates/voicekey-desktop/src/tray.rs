@@ -41,6 +41,11 @@ impl TrayController {
                 "VoiceKey: Transcribing...",
                 "Transcribing...",
             ),
+            EngineState::Refining => (
+                ICON_PROCESSING_BYTES,
+                "VoiceKey: Refining...",
+                "Refining...",
+            ),
             EngineState::Pasting => (ICON_PROCESSING_BYTES, "VoiceKey: Pasting...", "Pasting..."),
         };
 

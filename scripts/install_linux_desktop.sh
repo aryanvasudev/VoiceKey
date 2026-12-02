@@ -19,8 +19,8 @@ ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 PREFIX="${HOME}/.local"
 BIN_DIR="${PREFIX}/bin"
 APP_DIR="${PREFIX}/share/applications"
-ICON_DIR="${PREFIX}/share/icons/hicolor/128x128/apps"
-ICON_SRC="${ROOT_DIR}/crates/voicekey-desktop/icons/icon.png"
+ICON_BASE_DIR="${PREFIX}/share/icons/hicolor"
+ICONS_SRC_DIR="${ROOT_DIR}/crates/voicekey-desktop/icons"
 
 # 1. Build release binaries if not found
 echo -e "${CYAN}[1/5] Checking Release Binaries...${NC}"
@@ -44,11 +44,24 @@ echo -e "${GREEN}✓ Binaries installed: voicekey-desktop, voicekey-cli${NC}"
 
 # 3. Install Icon and Desktop Launcher
 echo -e "\n${CYAN}[3/5] Installing Desktop Integration & Icon...${NC}"
-mkdir -p "$ICON_DIR" "$APP_DIR"
-if [[ -f "$ICON_SRC" ]]; then
-    cp -f "$ICON_SRC" "${ICON_DIR}/voicekey.png"
-    echo -e "${GREEN}✓ Application icon installed to ${ICON_DIR}/voicekey.png${NC}"
+mkdir -p "$APP_DIR"
+for pair in \
+    "32x32:${ICONS_SRC_DIR}/32x32.png" \
+    "128x128:${ICONS_SRC_DIR}/128x128.png" \
+    "256x256:${ICONS_SRC_DIR}/128x128@2x.png" \
+    "512x512:${ICONS_SRC_DIR}/icon.png"; do
+    size="${pair%%:*}"
+    src_file="${pair#*:}"
+    if [[ -f "$src_file" ]]; then
+        dest_dir="${ICON_BASE_DIR}/${size}/apps"
+        mkdir -p "$dest_dir"
+        cp -f "$src_file" "${dest_dir}/voicekey.png"
+    fi
+done
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -f -t "$ICON_BASE_DIR" 2>/dev/null || true
 fi
+echo -e "${GREEN}✓ Application icons installed to ${ICON_BASE_DIR}/*/apps/voicekey.png${NC}"
 
 cp -f "${SCRIPT_DIR}/voicekey.desktop" "${APP_DIR}/voicekey.desktop"
 sed -i "s|Exec=voicekey-desktop|Exec=${BIN_DIR}/voicekey-desktop|g" "${APP_DIR}/voicekey.desktop"

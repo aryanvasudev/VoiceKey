@@ -134,7 +134,7 @@ pub fn is_default_input_muted() -> Option<bool> {
     #[repr(C)]
     struct IAudioEndpointVolumeVtbl {
         base: IUnknownVtbl,
-        _pad: [*const c_void; 11],
+        _pad: [*const c_void; 12],
         get_mute: unsafe extern "system" fn(*mut c_void, *mut i32) -> i32,
     }
 

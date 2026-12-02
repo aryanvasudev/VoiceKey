@@ -251,17 +251,18 @@ pub fn get_overlay_position(window: tauri::WebviewWindow) -> Result<Option<(f64,
 
 #[tauri::command]
 pub async fn save_overlay_position(
-    engine: State<'_, EngineHandle>,
+    _engine: State<'_, EngineHandle>,
     x: f64,
     y: f64,
 ) -> Result<(), String> {
     if x.is_finite() && y.is_finite() && x > -16384.0 && y > -16384.0 {
         let mut settings = load_settings();
-        settings.overlay_x = Some(x);
-        settings.overlay_y = Some(y);
-        let _ = persist_settings(&settings);
-        engine.update_settings(settings).await;
-        info!("Saved overlay window position: ({:.1}, {:.1})", x, y);
+        if settings.overlay_x != Some(x) || settings.overlay_y != Some(y) {
+            settings.overlay_x = Some(x);
+            settings.overlay_y = Some(y);
+            let _ = persist_settings(&settings);
+            info!("Saved overlay window position: ({:.1}, {:.1})", x, y);
+        }
     }
     Ok(())
 }
@@ -342,20 +343,16 @@ pub fn show_overlay_window(win: &tauri::WebviewWindow) {
         y: target_y,
     });
 
-    // 1. Pre-configure position prior to show
+    // 1. Pre-configure position and non-activating window style prior to show
     let _ = win.set_position(pos);
     let _ = win.set_focusable(false);
 
-    // 2. Map window and assert always-on-top without stealing focus.
-    // Call win.show() alongside Win32 SW_SHOWNOACTIVATE so tao's internal
-    // WindowFlags::VISIBLE stays true and subsequent win.hide() calls take effect.
-    let _ = win.show();
     #[cfg(target_os = "windows")]
     {
         use windows_sys::Win32::UI::WindowsAndMessaging::{
-            GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE,
-            HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-            SW_SHOWNOACTIVATE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+            GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, HWND_TOPMOST,
+            SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WS_EX_NOACTIVATE,
+            WS_EX_TOOLWINDOW,
         };
         if let Ok(hwnd) = win.hwnd() {
             unsafe {
@@ -374,6 +371,19 @@ pub fn show_overlay_window(win: &tauri::WebviewWindow) {
                     0,
                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
                 );
+            }
+        }
+    }
+
+    // 2. Map window and assert always-on-top without stealing focus.
+    // Call win.show() alongside Win32 SW_SHOWNOACTIVATE so tao's internal
+    // WindowFlags::VISIBLE stays true and subsequent win.hide() calls take effect.
+    let _ = win.show();
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE};
+        if let Ok(hwnd) = win.hwnd() {
+            unsafe {
                 ShowWindow(hwnd.0 as _, SW_SHOWNOACTIVATE);
             }
         }
