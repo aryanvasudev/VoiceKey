@@ -1,6 +1,6 @@
 [package]
 name = "voicekey-core"
-version = "0.2.4"
+version = "0.2.5"
 edition = "2021"
 description = "Core high-performance audio DSP, VAD, Whisper inference, and text processing engine for VoiceKey"
 authors = ["Aryan"]
