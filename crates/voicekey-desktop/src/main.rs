@@ -2,6 +2,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
+mod llm_models;
+mod llm_runtime;
 mod models;
 mod settings;
 mod state;
@@ -67,6 +69,11 @@ fn main() {
             crate::commands::save_overlay_position,
             crate::commands::hide_overlay,
             crate::commands::test_llm_connection,
+            crate::commands::get_llm_models_info,
+            crate::commands::download_llm_model,
+            crate::commands::cancel_llm_download,
+            crate::commands::delete_llm_model,
+            crate::commands::get_llm_runtime_status,
         ])
         .plugin(tauri_plugin_single_instance::init(
             move |app, argv, _cwd| {
@@ -340,6 +347,7 @@ fn main() {
 
     app.run(|app_handle, event| {
         if let tauri::RunEvent::Exit = event {
+            crate::llm_runtime::global_runtime().stop();
             if let Some(managed) = app_handle.try_state::<ManagedIpcServer>() {
                 let _ = managed.0.lock().unwrap_or_else(|p| p.into_inner()).take();
             }

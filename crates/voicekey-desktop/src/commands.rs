@@ -165,6 +165,12 @@ pub async fn save_settings_cmd(
     // 1. Update active model and settings in engine actor
     engine.update_settings(settings.clone()).await;
 
+    if !settings.llm_enabled || settings.llm_provider != "builtin" {
+        crate::llm_runtime::global_runtime().stop();
+    } else if existing.llm_model_id != settings.llm_model_id {
+        crate::llm_runtime::global_runtime().stop();
+    }
+
     // 2. Sync tray radio checkmarks and autostart status
     if let Some(tray) = app.try_state::<Arc<TrayController>>() {
         tray.update_active_model(&settings.active_model);
@@ -431,4 +437,45 @@ pub async fn test_llm_connection(endpoint: String) -> Result<bool, String> {
     })
     .await
     .map_err(|e| format!("Failed to test LLM connection: {e}"))
+}
+
+#[tauri::command]
+pub fn get_llm_models_info() -> Vec<crate::llm_models::LlmModelInfoDto> {
+    let settings = get_cached_settings();
+    crate::llm_models::get_llm_models_info(&settings.llm_model_id)
+}
+
+#[tauri::command]
+pub async fn download_llm_model(app: AppHandle, model_id: String) -> Result<String, String> {
+    let path = crate::llm_models::download_llm_model(app, model_id.clone()).await?;
+    let settings = get_cached_settings();
+    if settings.llm_enabled
+        && settings.llm_provider == "builtin"
+        && settings.llm_model_id == model_id
+    {
+        let _ = crate::llm_runtime::global_runtime()
+            .ensure_started(&model_id)
+            .await;
+    }
+    Ok(path.display().to_string())
+}
+
+#[tauri::command]
+pub fn cancel_llm_download(model_id: String) -> Result<(), String> {
+    crate::llm_models::cancel_llm_download(&model_id);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn delete_llm_model(model_id: String) -> Result<(), String> {
+    let status = crate::llm_runtime::global_runtime().status();
+    if status.running && status.model_id.as_deref() == Some(model_id.as_str()) {
+        crate::llm_runtime::global_runtime().stop();
+    }
+    crate::llm_models::delete_llm_model(&model_id)
+}
+
+#[tauri::command]
+pub fn get_llm_runtime_status() -> crate::llm_runtime::LlmRuntimeStatus {
+    crate::llm_runtime::global_runtime().status()
 }

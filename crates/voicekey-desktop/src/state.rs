@@ -822,6 +822,40 @@ pub fn spawn_actor_with_settings(
                                 // Use actor settings snapshot for debounce delay & LLM configuration
                                 let settings_clone = settings.clone();
                                 let text_to_transform = result.text.clone();
+                                let needs_llm = settings_clone.llm_enabled
+                                    || voicekey_core::llm::parse_spoken_command(&text_to_transform)
+                                        .is_some();
+
+                                let resolved_llm = if needs_llm {
+                                    if settings_clone.llm_provider != "custom" {
+                                        if crate::llm_models::resolve_llm_model_path(
+                                            &settings_clone.llm_model_id,
+                                        )
+                                        .is_some()
+                                        {
+                                            match crate::llm_runtime::global_runtime()
+                                                .ensure_started(&settings_clone.llm_model_id)
+                                                .await
+                                            {
+                                                Ok(ep) => Some((ep, settings_clone.llm_model_id.clone())),
+                                                Err(e) => {
+                                                    warn!("Built-in AI runtime unavailable, using offline fallback: {e}");
+                                                    None
+                                                }
+                                            }
+                                        } else {
+                                            None
+                                        }
+                                    } else {
+                                        Some((
+                                            settings_clone.llm_endpoint.clone(),
+                                            settings_clone.llm_model.clone(),
+                                        ))
+                                    }
+                                } else {
+                                    None
+                                };
+
                                 let text_to_paste = tokio::task::spawn_blocking(move || {
                                     let forced_mode = if settings_clone.llm_enabled {
                                         match settings_clone.llm_transform_mode.as_str() {
@@ -836,15 +870,13 @@ pub fn spawn_actor_with_settings(
                                         None
                                     };
 
-                                    let client = if settings_clone.llm_enabled
-                                        || voicekey_core::llm::parse_spoken_command(&text_to_transform).is_some()
-                                    {
+                                    let client = if let Some((endpoint, model)) = resolved_llm {
                                         let cfg = voicekey_core::llm::LlmConfig {
-                                            enabled: settings_clone.llm_enabled,
-                                            endpoint: settings_clone.llm_endpoint,
-                                            model: settings_clone.llm_model,
+                                            enabled: true,
+                                            endpoint,
+                                            model,
                                             api_type: voicekey_core::llm::LlmApiType::OpenAiCompatible,
-                                            timeout_ms: 2000,
+                                            timeout_ms: 15_000,
                                             temperature: 0.1,
                                             max_tokens: 256,
                                         };

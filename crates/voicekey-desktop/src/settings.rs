@@ -28,6 +28,10 @@ pub struct SettingsPayload {
     pub overlay_y: Option<f64>,
     #[serde(default)]
     pub llm_enabled: bool,
+    #[serde(default = "default_llm_provider")]
+    pub llm_provider: String,
+    #[serde(default = "default_llm_model_id")]
+    pub llm_model_id: String,
     #[serde(default = "default_llm_endpoint")]
     pub llm_endpoint: String,
     #[serde(default = "default_llm_model")]
@@ -52,6 +56,14 @@ fn default_hotkey_binding() -> String {
 
 fn default_silence_timeout() -> u32 {
     800
+}
+
+fn default_llm_provider() -> String {
+    "builtin".into()
+}
+
+fn default_llm_model_id() -> String {
+    "qwen2.5-0.5b".into()
 }
 
 fn default_llm_endpoint() -> String {
@@ -91,6 +103,8 @@ impl Default for SettingsPayload {
             overlay_x: None,
             overlay_y: None,
             llm_enabled: false,
+            llm_provider: default_llm_provider(),
+            llm_model_id: default_llm_model_id(),
             llm_endpoint: default_llm_endpoint(),
             llm_model: default_llm_model(),
             llm_transform_mode: default_llm_mode(),
@@ -129,6 +143,12 @@ pub fn normalize_settings(settings: &mut SettingsPayload) {
     }
     settings.clipboard_delay_ms = settings.clipboard_delay_ms.clamp(100, 10_000);
     settings.silence_timeout_ms = settings.silence_timeout_ms.clamp(200, 10_000);
+    if settings.llm_provider.trim() != "custom" {
+        settings.llm_provider = default_llm_provider();
+    }
+    if settings.llm_model_id.trim().is_empty() {
+        settings.llm_model_id = default_llm_model_id();
+    }
     if settings.llm_endpoint.trim().is_empty() {
         settings.llm_endpoint = default_llm_endpoint();
     }
