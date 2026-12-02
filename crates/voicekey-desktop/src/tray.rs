@@ -180,6 +180,7 @@ pub fn setup_tray(
             tauri::async_runtime::spawn(async move {
                 match id.as_str() {
                     "toggle" => {
+                        voicekey_core::KeyInjector::remember_active_window();
                         engine.toggle().await;
                     }
                     "mute" => {

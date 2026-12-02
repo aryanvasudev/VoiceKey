@@ -6,11 +6,12 @@ use tauri_plugin_autostart::ManagerExt;
 use tracing::info;
 
 use crate::models::{
-    check_model_on_disk, download_model_with_progress, get_available_presets, recommend_model,
-    ModelInfoDto, RecommendedModelDto,
+    check_model_on_disk, delete_model_from_disk, download_model_with_progress,
+    get_available_presets, recommend_model, ModelInfoDto, RecommendedModelDto,
 };
 use crate::settings::{
-    load_settings, normalize_settings, save_settings as persist_settings, SettingsPayload,
+    get_cached_settings, load_settings, normalize_settings, save_settings as persist_settings,
+    SettingsPayload,
 };
 use crate::state::{EngineHandle, EngineStatus};
 use crate::tray::TrayController;
@@ -35,16 +36,7 @@ pub async fn get_engine_status(engine: State<'_, EngineHandle>) -> Result<Engine
 }
 
 #[tauri::command]
-pub async fn toggle_dictation(
-    app: AppHandle,
-    engine: State<'_, EngineHandle>,
-) -> Result<(), String> {
-    let cur = *engine.subscribe_state().borrow();
-    if cur == crate::state::EngineState::Recording {
-        if let Some(win) = app.get_webview_window("overlay") {
-            let _ = win.hide();
-        }
-    }
+pub async fn toggle_dictation(engine: State<'_, EngineHandle>) -> Result<(), String> {
     engine.toggle().await;
     Ok(())
 }
@@ -55,6 +47,7 @@ pub async fn cancel_dictation(
     engine: State<'_, EngineHandle>,
 ) -> Result<(), String> {
     if let Some(win) = app.get_webview_window("overlay") {
+        save_valid_overlay_position(&win);
         let _ = win.hide();
     }
     engine.cancel().await;
@@ -118,6 +111,33 @@ pub async fn download_model(app: AppHandle, model_id: String) -> Result<String, 
 }
 
 #[tauri::command]
+pub async fn delete_model(
+    app: AppHandle,
+    engine: State<'_, EngineHandle>,
+    model_id: String,
+) -> Result<(), String> {
+    delete_model_from_disk(&model_id)?;
+
+    let mut settings = load_settings();
+    if settings.active_model == model_id {
+        if let Some(fallback) = get_available_presets()
+            .into_iter()
+            .find(|p| p.id != model_id && check_model_on_disk(&p.filename).is_some())
+        {
+            settings.active_model = fallback.id.clone();
+            let _ = persist_settings(&settings);
+            engine.update_settings(settings.clone()).await;
+            if let Some(tray) = app.try_state::<Arc<TrayController>>() {
+                tray.update_active_model(&settings.active_model);
+            }
+        } else {
+            engine.set_model(settings.active_model.clone()).await;
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
 pub fn get_recommended_model() -> RecommendedModelDto {
     recommend_model()
 }
@@ -133,6 +153,13 @@ pub async fn save_settings_cmd(
     engine: State<'_, EngineHandle>,
     mut settings: SettingsPayload,
 ) -> Result<(), String> {
+    // Preserve latest dragged overlay coordinates if the settings UI snapshot lacks them.
+    let existing = get_cached_settings();
+    if settings.overlay_x.is_none() || settings.overlay_y.is_none() {
+        settings.overlay_x = existing.overlay_x;
+        settings.overlay_y = existing.overlay_y;
+    }
+
     normalize_settings(&mut settings);
 
     // 1. Update active model and settings in engine actor
@@ -160,7 +187,7 @@ pub async fn save_settings_cmd(
     Ok(())
 }
 
-/// Register the configured global hotkey and resilient conflict-free fallbacks.
+/// Register the configured global hotkey, falling back only when primary registration fails.
 pub fn register_configured_shortcuts(app: &AppHandle, primary_binding: &str) {
     use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
     let global_shortcut = app.global_shortcut();
@@ -169,19 +196,22 @@ pub fn register_configured_shortcuts(app: &AppHandle, primary_binding: &str) {
     let primary = primary_binding.trim();
     if let Ok(sc) = primary.parse::<Shortcut>() {
         match global_shortcut.register(sc) {
-            Ok(_) => info!("Registered primary global shortcut: {primary}"),
+            Ok(_) => {
+                info!("Registered primary global shortcut: {primary}");
+                return;
+            }
             Err(e) => tracing::warn!("Failed to register primary shortcut '{primary}': {e}"),
         }
     } else {
         tracing::warn!("Could not parse primary shortcut: '{primary}'");
     }
 
-    // Always register secondary fallback(s) so there is always a guaranteed working shortcut
     for fallback in ["ctrl+shift+space", "f9"] {
         if !primary.eq_ignore_ascii_case(fallback) {
             if let Ok(sc) = fallback.parse::<Shortcut>() {
                 if global_shortcut.register(sc).is_ok() {
                     info!("Registered fallback global shortcut: {fallback}");
+                    return;
                 }
             }
         }
@@ -231,28 +261,76 @@ pub async fn save_overlay_position(
     Ok(())
 }
 
+/// Persist the overlay's current logical position only when visible and within valid bounds.
+pub fn save_valid_overlay_position(win: &tauri::WebviewWindow) {
+    if !win.is_visible().unwrap_or(false) {
+        return;
+    }
+    if let Ok(pos) = win.outer_position() {
+        if let Ok(scale) = win.scale_factor() {
+            let logical_x = pos.x as f64 / scale;
+            let logical_y = pos.y as f64 / scale;
+            if logical_x.is_finite()
+                && logical_y.is_finite()
+                && logical_x > -16384.0
+                && logical_y > -16384.0
+                && logical_x < 65536.0
+                && logical_y < 65536.0
+                && (logical_x != 0.0 || logical_y != 0.0)
+            {
+                let mut settings = get_cached_settings();
+                if settings.overlay_x != Some(logical_x) || settings.overlay_y != Some(logical_y) {
+                    settings.overlay_x = Some(logical_x);
+                    settings.overlay_y = Some(logical_y);
+                    let _ = persist_settings(&settings);
+                }
+            }
+        }
+    }
+}
+
 /// Reliably show and pin the floating overlay window at the user's chosen saved coordinates.
 /// Prevents window managers (e.g. GNOME Mutter on Wayland/XWayland) from resetting position near cursor.
 pub fn show_overlay_window(win: &tauri::WebviewWindow) {
-    let settings = load_settings();
-    let (target_x, target_y) = if let (Some(x), Some(y)) = (settings.overlay_x, settings.overlay_y)
-    {
-        if x.is_finite() && y.is_finite() {
+    let settings = get_cached_settings();
+    let (mut target_x, mut target_y) =
+        if let (Some(x), Some(y)) = (settings.overlay_x, settings.overlay_y) {
+            if x.is_finite()
+                && y.is_finite()
+                && x > -16384.0
+                && y > -16384.0
+                && x < 65536.0
+                && y < 65536.0
+            {
+                (x, y)
+            } else {
+                (100.0, 32.0)
+            }
+        } else if let Ok(Some(monitor)) = win.current_monitor() {
+            let size = monitor.size();
+            let scale = monitor.scale_factor();
+            let mon_w = size.width as f64 / scale;
+            let win_w = 312.0;
+            let x = ((mon_w - win_w) / 2.0).max(0.0);
+            let y = 32.0;
             (x, y)
         } else {
             (100.0, 32.0)
-        }
-    } else if let Ok(Some(monitor)) = win.current_monitor() {
+        };
+
+    if let Ok(Some(monitor)) = win.current_monitor() {
         let size = monitor.size();
+        let mpos = monitor.position();
         let scale = monitor.scale_factor();
+        let mon_x = mpos.x as f64 / scale;
+        let mon_y = mpos.y as f64 / scale;
         let mon_w = size.width as f64 / scale;
-        let win_w = 312.0;
-        let x = ((mon_w - win_w) / 2.0).max(0.0);
-        let y = 32.0;
-        (x, y)
-    } else {
-        (100.0, 32.0)
-    };
+        let mon_h = size.height as f64 / scale;
+        let max_x = (mon_x + mon_w - 312.0).max(mon_x);
+        let max_y = (mon_y + mon_h - 44.0).max(mon_y);
+        target_x = target_x.clamp(mon_x, max_x);
+        target_y = target_y.clamp(mon_y, max_y);
+    }
 
     let pos = tauri::Position::Logical(tauri::LogicalPosition {
         x: target_x,
@@ -266,8 +344,9 @@ pub fn show_overlay_window(win: &tauri::WebviewWindow) {
     #[cfg(target_os = "windows")]
     {
         use windows_sys::Win32::UI::WindowsAndMessaging::{
-            GetWindowLongPtrW, SetWindowLongPtrW, ShowWindow, GWL_EXSTYLE, SW_SHOWNOACTIVATE,
-            WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+            GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE,
+            HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+            SW_SHOWNOACTIVATE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
         };
         if let Ok(hwnd) = win.hwnd() {
             unsafe {
@@ -276,6 +355,15 @@ pub fn show_overlay_window(win: &tauri::WebviewWindow) {
                     hwnd.0 as _,
                     GWL_EXSTYLE,
                     ex | (WS_EX_NOACTIVATE as isize) | (WS_EX_TOOLWINDOW as isize),
+                );
+                SetWindowPos(
+                    hwnd.0 as _,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
                 );
                 ShowWindow(hwnd.0 as _, SW_SHOWNOACTIVATE);
             }
@@ -287,9 +375,9 @@ pub fn show_overlay_window(win: &tauri::WebviewWindow) {
     #[cfg(not(target_os = "windows"))]
     {
         let _ = win.show();
+        let _ = win.set_always_on_top(true);
     }
 
-    let _ = win.set_always_on_top(true);
     let _ = win.set_position(pos);
 
     // 4. Debounce check after window manager has completed X11/Wayland MapRequest
@@ -303,21 +391,7 @@ pub fn show_overlay_window(win: &tauri::WebviewWindow) {
 #[tauri::command]
 pub fn hide_overlay(app: AppHandle) -> Result<(), String> {
     if let Some(win) = app.get_webview_window("overlay") {
-        if let Ok(pos) = win.outer_position() {
-            if let Ok(scale) = win.scale_factor() {
-                let logical_x = pos.x as f64 / scale;
-                let logical_y = pos.y as f64 / scale;
-                if logical_x.is_finite()
-                    && logical_y.is_finite()
-                    && (logical_x != 0.0 || logical_y != 0.0)
-                {
-                    let mut settings = load_settings();
-                    settings.overlay_x = Some(logical_x);
-                    settings.overlay_y = Some(logical_y);
-                    let _ = persist_settings(&settings);
-                }
-            }
-        }
+        save_valid_overlay_position(&win);
         let _ = win.hide();
     }
     Ok(())

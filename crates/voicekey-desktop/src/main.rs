@@ -7,7 +7,8 @@ mod settings;
 mod state;
 mod tray;
 
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use tauri::{Emitter, Manager};
 use tracing::{error, info};
 
@@ -56,6 +57,7 @@ fn main() {
             crate::commands::list_audio_devices,
             crate::commands::get_models_info,
             crate::commands::download_model,
+            crate::commands::delete_model,
             crate::commands::get_recommended_model,
             crate::commands::get_settings,
             crate::commands::save_settings_cmd,
@@ -67,55 +69,53 @@ fn main() {
             crate::commands::test_llm_connection,
         ])
         .plugin(tauri_plugin_single_instance::init(
-            move |_app, _argv, _cwd| {
+            move |app, argv, _cwd| {
+                if argv.iter().any(|arg| arg == "--settings") {
+                    info!("Second instance requested Settings window.");
+                    if let Some(win) = app.get_webview_window("settings") {
+                        let _ = win.show();
+                        let _ = win.set_focus();
+                    }
+                    return;
+                }
                 info!("Second instance detected! Triggering dictation toggle.");
-                let engine = engine_for_single_instance.clone();
-                tauri::async_runtime::spawn(async move {
-                    engine.toggle().await;
-                });
+                voicekey_core::KeyInjector::remember_active_window();
+                engine_for_single_instance.try_toggle();
             },
         ))
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec!["--minimized"]),
         ))
-        .plugin(
+        .plugin({
+            let hotkey_held = Arc::new(AtomicBool::new(false));
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(move |_app, _shortcut, event| {
-                    let settings = crate::settings::load_settings();
+                    let settings = crate::settings::get_cached_settings();
                     let is_hold_to_talk = settings.hotkey_mode == "hold_to_talk";
-                    let engine = engine_for_hotkey.clone();
 
                     match event.state() {
                         tauri_plugin_global_shortcut::ShortcutState::Pressed => {
+                            if hotkey_held.swap(true, Ordering::SeqCst) {
+                                return;
+                            }
                             voicekey_core::KeyInjector::remember_active_window();
-                            let cur_state = *engine.subscribe_state().borrow();
                             if is_hold_to_talk {
-                                if cur_state == crate::state::EngineState::Idle {
-                                    tauri::async_runtime::spawn(async move {
-                                        engine.start().await;
-                                    });
-                                }
+                                engine_for_hotkey.try_start();
                             } else {
-                                tauri::async_runtime::spawn(async move {
-                                    engine.toggle().await;
-                                });
+                                engine_for_hotkey.try_toggle();
                             }
                         }
                         tauri_plugin_global_shortcut::ShortcutState::Released => {
+                            hotkey_held.store(false, Ordering::SeqCst);
                             if is_hold_to_talk {
-                                let cur_state = *engine.subscribe_state().borrow();
-                                if cur_state == crate::state::EngineState::Recording {
-                                    tauri::async_runtime::spawn(async move {
-                                        engine.stop().await;
-                                    });
-                                }
+                                engine_for_hotkey.try_stop();
                             }
                         }
                     }
                 })
-                .build(),
-        )
+                .build()
+        })
         .on_window_event(|window, event| {
             // Keep hidden Settings window alive when closed via OS titlebar button.
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
@@ -131,15 +131,24 @@ fn main() {
             let initial_settings = crate::settings::load_settings();
             crate::commands::register_configured_shortcuts(handle, &initial_settings.hotkey_binding);
 
-            if let Some(win) = handle.get_webview_window("overlay") {
-                crate::commands::show_overlay_window(&win);
-                let _ = win.hide();
+            let args: Vec<String> = std::env::args().collect();
+            let open_settings_arg = args.iter().any(|arg| arg == "--settings");
+            let minimized_arg = args.iter().any(|arg| arg == "--minimized");
+            if open_settings_arg || (!minimized_arg && !crate::models::has_any_model_on_disk()) {
+                if let Some(win) = handle.get_webview_window("settings") {
+                    let _ = win.show();
+                    let _ = win.set_focus();
+                }
             }
+
+            let hide_gen = Arc::new(AtomicU64::new(0));
 
             // Single owner watching state transitions to show/hide overlay consistently
             let app_handle_for_state_watcher = app.handle().clone();
+            let hide_gen_for_state = Arc::clone(&hide_gen);
             let mut state_rx = engine_for_setup.subscribe_state();
             tauri::async_runtime::spawn(async move {
+                let mut prev_state = *state_rx.borrow();
                 while state_rx.changed().await.is_ok() {
                     let cur_state = *state_rx.borrow();
                     let _ = app_handle_for_state_watcher.emit(
@@ -149,30 +158,44 @@ fn main() {
                     if let Some(win) = app_handle_for_state_watcher.get_webview_window("overlay") {
                         match cur_state {
                             crate::state::EngineState::Recording => {
-                                crate::commands::show_overlay_window(&win);
+                                hide_gen_for_state.fetch_add(1, Ordering::SeqCst);
+                                if prev_state == crate::state::EngineState::Idle {
+                                    crate::commands::show_overlay_window(&win);
+                                }
                             }
                             crate::state::EngineState::Transcribing
-                            | crate::state::EngineState::Pasting
-                            | crate::state::EngineState::Idle => {
-                                if let Ok(pos) = win.outer_position() {
-                                    if let Ok(scale) = win.scale_factor() {
-                                        let logical_x = pos.x as f64 / scale;
-                                        let logical_y = pos.y as f64 / scale;
-                                        if logical_x.is_finite()
-                                            && logical_y.is_finite()
-                                            && (logical_x != 0.0 || logical_y != 0.0)
-                                        {
-                                            let mut settings = crate::settings::load_settings();
-                                            settings.overlay_x = Some(logical_x);
-                                            settings.overlay_y = Some(logical_y);
-                                            let _ = crate::settings::save_settings(&settings);
+                            | crate::state::EngineState::Pasting => {
+                                hide_gen_for_state.fetch_add(1, Ordering::SeqCst);
+                            }
+                            crate::state::EngineState::Idle => {
+                                let delay_ms = match prev_state {
+                                    crate::state::EngineState::Pasting => 1300,
+                                    crate::state::EngineState::Transcribing => 2000,
+                                    _ => 0,
+                                };
+                                if delay_ms == 0 {
+                                    crate::commands::save_valid_overlay_position(&win);
+                                    let _ = win.hide();
+                                } else {
+                                    let token =
+                                        hide_gen_for_state.fetch_add(1, Ordering::SeqCst) + 1;
+                                    let gen_ref = Arc::clone(&hide_gen_for_state);
+                                    let win_clone = win.clone();
+                                    tauri::async_runtime::spawn(async move {
+                                        tokio::time::sleep(std::time::Duration::from_millis(
+                                            delay_ms,
+                                        ))
+                                        .await;
+                                        if gen_ref.load(Ordering::SeqCst) == token {
+                                            crate::commands::save_valid_overlay_position(&win_clone);
+                                            let _ = win_clone.hide();
                                         }
-                                    }
+                                    });
                                 }
-                                let _ = win.hide();
                             }
                         }
                     }
+                    prev_state = cur_state;
                 }
             });
 
@@ -183,6 +206,50 @@ fn main() {
                 while partial_rx.changed().await.is_ok() {
                     let text = partial_rx.borrow().clone();
                     let _ = app_handle_for_partial.emit("stream-partial-transcript", text);
+                }
+            });
+
+            // Background watcher for dictation outcomes (pasted, copied_only, no_model, error, etc.)
+            let app_handle_for_outcome = app.handle().clone();
+            let hide_gen_for_outcome = Arc::clone(&hide_gen);
+            let mut outcome_rx = engine_for_setup.subscribe_outcome();
+            tauri::async_runtime::spawn(async move {
+                while outcome_rx.changed().await.is_ok() {
+                    let maybe_outcome = outcome_rx.borrow().1.clone();
+                    if let Some(outcome) = maybe_outcome {
+                        let is_no_model = outcome.status == "no_model";
+                        let is_idle_alert =
+                            is_no_model || outcome.status == "error" || outcome.status == "mic_silent";
+                        let _ = app_handle_for_outcome.emit("dictation-result", &outcome);
+
+                        if is_idle_alert {
+                            if let Some(win) =
+                                app_handle_for_outcome.get_webview_window("overlay")
+                            {
+                                let token =
+                                    hide_gen_for_outcome.fetch_add(1, Ordering::SeqCst) + 1;
+                                crate::commands::show_overlay_window(&win);
+                                let gen_ref = Arc::clone(&hide_gen_for_outcome);
+                                tauri::async_runtime::spawn(async move {
+                                    tokio::time::sleep(std::time::Duration::from_millis(2400))
+                                        .await;
+                                    if gen_ref.load(Ordering::SeqCst) == token {
+                                        crate::commands::save_valid_overlay_position(&win);
+                                        let _ = win.hide();
+                                    }
+                                });
+                            }
+                        }
+
+                        if is_no_model {
+                            if let Some(settings_win) =
+                                app_handle_for_outcome.get_webview_window("settings")
+                            {
+                                let _ = settings_win.show();
+                                let _ = settings_win.set_focus();
+                            }
+                        }
+                    }
                 }
             });
 
@@ -206,21 +273,17 @@ fn main() {
                 let engine = engine_ipc.clone();
                 match cmd {
                     IpcCommand::Toggle => {
-                        tauri::async_runtime::spawn(async move {
-                            engine.toggle().await;
-                        });
+                        voicekey_core::KeyInjector::remember_active_window();
+                        engine.try_toggle();
                         IpcResponse::Ok
                     }
                     IpcCommand::Start => {
-                        tauri::async_runtime::spawn(async move {
-                            engine.start().await;
-                        });
+                        voicekey_core::KeyInjector::remember_active_window();
+                        engine.try_start();
                         IpcResponse::Ok
                     }
                     IpcCommand::Stop => {
-                        tauri::async_runtime::spawn(async move {
-                            engine.stop().await;
-                        });
+                        engine.try_stop();
                         IpcResponse::Ok
                     }
                     IpcCommand::Cancel => {

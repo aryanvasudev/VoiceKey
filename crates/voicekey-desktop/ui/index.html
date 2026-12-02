@@ -175,6 +175,10 @@
       background: var(--success);
       border-color: rgba(16, 185, 129, 0.5);
     }
+    .status-dot.error {
+      background: var(--danger);
+      border-color: rgba(239, 68, 68, 0.5);
+    }
 
     @keyframes pulse-recording {
       0% { transform: scale(0.92); opacity: 0.82; }
@@ -1180,7 +1184,7 @@
               </div>
               <span class="brand-name">VoiceKey</span>
             </div>
-            <span class="brand-version">v0.2.4</span>
+            <span class="brand-version">v0.2.5</span>
           </div>
 
           <nav class="settings-nav" role="tablist" aria-label="Settings sections">
@@ -1479,6 +1483,7 @@
                     <option value="custom">Custom Endpoint / Ollama Model</option>
                   </select>
                 </div>
+                <input type="text" id="input-llm-custom-model" placeholder="Enter custom model name (e.g., mistral:7b)" style="display: none; margin-top: 8px;">
               </div>
 
               <div class="pref-row">
@@ -1540,6 +1545,9 @@
     const invoke = window.__TAURI__ ? window.__TAURI__.core.invoke : async () => {};
     const listen = window.__TAURI__ ? window.__TAURI__.event.listen : () => {};
 
+    const isWindowsHost = navigator.userAgent.includes("Windows");
+    const defaultClipboardDelayMs = isWindowsHost ? 600 : 300;
+
     let currentSettings = {
       audio_device: null,
       active_model: "base.en",
@@ -1547,9 +1555,16 @@
       hotkey_mode: "toggle",
       hotkey_binding: "Ctrl+Shift+Space",
       clipboard_preserve: true,
-      clipboard_delay_ms: 250,
-      custom_vocabulary: ["VoiceKey", "Rust", "Tauri", "API", "Kubernetes"],
-      launch_at_startup: false
+      clipboard_delay_ms: defaultClipboardDelayMs,
+      custom_vocabulary: ["VoiceKey", "Rust", "Tauri", "API", "async", "Kubernetes"],
+      launch_at_startup: false,
+      llm_enabled: false,
+      llm_endpoint: "http://127.0.0.1:11434",
+      llm_model: "qwen2.5:0.5b",
+      llm_transform_mode: "auto",
+      streaming_enabled: true,
+      auto_commit_silence: false,
+      silence_timeout_ms: 800
     };
 
     let recordingStartTime = null;
@@ -1616,6 +1631,7 @@
 
     let previousState = "idle";
     let hideTimeout = null;
+    let lastOutcome = null;
 
     async function refreshState() {
       try {
@@ -1630,6 +1646,64 @@
       refreshState();
     });
 
+    listen("stream-partial-transcript", (event) => {
+      const text = (event && event.payload) ? String(event.payload).trim() : "";
+      if (pillInfo) {
+        pillInfo.title = text || "";
+      }
+    });
+
+    listen("dictation-result", (event) => {
+      if (!event || !event.payload) return;
+      lastOutcome = event.payload;
+      applyOutcomeToPill(lastOutcome);
+    });
+
+    function applyOutcomeToPill(outcome) {
+      if (!outcome) return;
+      if (hideTimeout) { clearTimeout(hideTimeout); hideTimeout = null; }
+      clearInterval(timerInterval);
+      recordingStartTime = null;
+      waveform.className = "waveform";
+      btnStop.style.display = "none";
+      btnCancel.style.display = "none";
+
+      const st = outcome.status;
+      if (st === "pasted") {
+        pillTitle.innerText = "Pasted!";
+        pillTimer.innerText = outcome.message || "Done";
+        pillDot.className = "status-dot pasting";
+      } else if (st === "copied_only") {
+        pillTitle.innerText = "Copied!";
+        pillTimer.innerText = outcome.message || "Press Ctrl+V";
+        pillDot.className = "status-dot pasting";
+      } else if (st === "no_model") {
+        pillTitle.innerText = "No Model";
+        pillTimer.innerText = "Open Settings";
+        pillDot.className = "status-dot error";
+      } else if (st === "mic_silent") {
+        pillTitle.innerText = "Mic Silent";
+        pillTimer.innerText = "Check input";
+        pillDot.className = "status-dot error";
+      } else if (st === "empty") {
+        pillTitle.innerText = "No Speech";
+        pillTimer.innerText = "Try again";
+        pillDot.className = "status-dot transcribing";
+      } else {
+        pillTitle.innerText = "Error";
+        pillTimer.innerText = (outcome.message || "Failed").slice(0, 18);
+        pillDot.className = "status-dot error";
+      }
+
+      hideTimeout = setTimeout(() => {
+        pillTitle.innerText = "VoiceKey";
+        pillTimer.innerText = "Ready";
+        pillDot.className = "status-dot";
+        lastOutcome = null;
+        hideTimeout = null;
+      }, 2200);
+    }
+
     refreshState();
 
     let statePollInterval = setInterval(refreshState, 1500);
@@ -1643,14 +1717,10 @@
         statePollInterval = setInterval(refreshState, 1500);
       }
 
-      pillDot.className = "status-dot " + (
-        state === "recording" ? "recording" :
-        state === "transcribing" ? "transcribing" :
-        state === "pasting" ? "pasting" : ""
-      );
-
       if (state === "recording") {
+        lastOutcome = null;
         if (hideTimeout) { clearTimeout(hideTimeout); hideTimeout = null; }
+        pillDot.className = "status-dot recording";
         pillTitle.innerText = "Listening...";
         waveform.className = "waveform active";
         btnStop.style.display = "flex";
@@ -1667,6 +1737,7 @@
         }
       } else if (state === "transcribing") {
         if (hideTimeout) { clearTimeout(hideTimeout); hideTimeout = null; }
+        pillDot.className = "status-dot transcribing";
         pillTitle.innerText = "Transcribing...";
         pillTimer.innerText = model || "Whisper";
         waveform.className = "waveform";
@@ -1676,8 +1747,9 @@
         recordingStartTime = null;
       } else if (state === "pasting") {
         if (hideTimeout) { clearTimeout(hideTimeout); hideTimeout = null; }
-        pillTitle.innerText = "Pasted!";
-        pillTimer.innerText = "Done";
+        pillDot.className = "status-dot pasting";
+        pillTitle.innerText = "Pasting...";
+        pillTimer.innerText = "Injecting";
         waveform.className = "waveform";
         btnStop.style.display = "none";
         btnCancel.style.display = "none";
@@ -1690,19 +1762,9 @@
         btnStop.style.display = "none";
         btnCancel.style.display = "none";
 
-        if (previousState === "pasting" || previousState === "transcribing") {
-          pillTitle.innerText = "Pasted!";
-          pillTimer.innerText = "Done";
-          pillDot.className = "status-dot pasting";
-          if (!hideTimeout) {
-            hideTimeout = setTimeout(() => {
-              pillTitle.innerText = "VoiceKey";
-              pillTimer.innerText = "Ready";
-              pillDot.className = "status-dot";
-              hideTimeout = null;
-            }, 1500);
-          }
-        } else {
+        if (lastOutcome) {
+          applyOutcomeToPill(lastOutcome);
+        } else if (!hideTimeout) {
           pillTitle.innerText = "VoiceKey";
           pillTimer.innerText = "Ready";
           pillDot.className = "status-dot";
@@ -1713,7 +1775,6 @@
     }
 
     // Native Drag Handle
-    const dragGrip = document.querySelector(".drag-grip");
     const pillCard = document.getElementById("pill-card");
     const pillInfo = document.querySelector(".pill-info");
 
@@ -1762,9 +1823,7 @@
       }
     }
 
-    if (dragGrip) dragGrip.addEventListener("mousedown", onDragStart);
     if (pillCard) pillCard.addEventListener("mousedown", onDragStart);
-    if (pillInfo) pillInfo.addEventListener("mousedown", onDragStart);
 
     document.addEventListener("mouseup", () => {
       if (dragPollInterval) {
@@ -1806,12 +1865,19 @@
       "input-delay-ms",
       "check-llm-enabled",
       "llm-model-select",
+      "input-llm-custom-model",
       "llm-mode-select",
       "input-llm-endpoint"
     ].forEach(id => {
       const el = document.getElementById(id);
       if (el) {
         el.addEventListener("change", () => {
+          if (id === "llm-model-select") {
+            const customInput = document.getElementById("input-llm-custom-model");
+            if (customInput) {
+              customInput.style.display = el.value === "custom" ? "block" : "none";
+            }
+          }
           markDirty(true);
           updateSidebarSummary();
         });
@@ -1840,7 +1906,20 @@
           document.getElementById("input-silence-timeout").value = settings.silence_timeout_ms || 800;
           document.getElementById("check-llm-enabled").checked = !!settings.llm_enabled;
           document.getElementById("input-llm-endpoint").value = settings.llm_endpoint || "http://127.0.0.1:11434";
-          document.getElementById("llm-model-select").value = settings.llm_model || "qwen2.5:0.5b";
+          const llmSelect = document.getElementById("llm-model-select");
+          const llmCustomInput = document.getElementById("input-llm-custom-model");
+          const presetModels = ["qwen2.5:0.5b", "llama3.2:1b", "qwen2.5:1.5b"];
+          const savedModel = settings.llm_model || "qwen2.5:0.5b";
+          if (presetModels.includes(savedModel)) {
+            llmSelect.value = savedModel;
+            if (llmCustomInput) llmCustomInput.style.display = "none";
+          } else {
+            llmSelect.value = "custom";
+            if (llmCustomInput) {
+              llmCustomInput.style.display = "block";
+              llmCustomInput.value = savedModel === "custom" ? "" : savedModel;
+            }
+          }
           document.getElementById("llm-mode-select").value = settings.llm_transform_mode || "auto";
           renderVocabularyTags();
           updateSidebarSummary();
@@ -2033,6 +2112,8 @@
             metaDiv.appendChild(progressWrap);
 
             const actionsDiv = document.createElement("div");
+            actionsDiv.style.display = "flex";
+            actionsDiv.style.gap = "8px";
 
             const actionBtn = document.createElement("button");
             actionBtn.type = "button";
@@ -2048,6 +2129,25 @@
                 showToast(`Switched active Whisper model to ${m.id}`);
                 loadModelsList();
               });
+
+              const deleteBtn = document.createElement("button");
+              deleteBtn.type = "button";
+              deleteBtn.className = "btn btn-secondary";
+              deleteBtn.textContent = "Delete";
+              deleteBtn.addEventListener("click", async () => {
+                deleteBtn.disabled = true;
+                try {
+                  await invoke("delete_model", { modelId: m.id });
+                  await loadSettingsFromBackend();
+                  showToast(`Deleted model ${m.id}`);
+                  loadModelsList();
+                } catch (err) {
+                  showToast(`Delete failed: ${err}`, true);
+                  deleteBtn.disabled = false;
+                }
+              });
+              actionsDiv.appendChild(actionBtn);
+              actionsDiv.appendChild(deleteBtn);
             } else {
               actionBtn.className = "btn btn-secondary btn-download";
               actionBtn.textContent = "Download";
@@ -2066,9 +2166,8 @@
                   progressWrap.style.display = "none";
                 }
               });
+              actionsDiv.appendChild(actionBtn);
             }
-
-            actionsDiv.appendChild(actionBtn);
             card.appendChild(metaDiv);
             card.appendChild(actionsDiv);
             listContainer.appendChild(card);
@@ -2102,13 +2201,15 @@
       currentSettings.spoken_punctuation = document.getElementById("check-spoken-punct").checked;
       currentSettings.clipboard_preserve = document.getElementById("check-clipboard-preserve").checked;
       currentSettings.launch_at_startup = document.getElementById("check-autostart").checked;
-      currentSettings.clipboard_delay_ms = parseInt(document.getElementById("input-delay-ms").value) || 250;
+      currentSettings.clipboard_delay_ms = parseInt(document.getElementById("input-delay-ms").value) || defaultClipboardDelayMs;
       currentSettings.streaming_enabled = document.getElementById("check-streaming-enabled").checked;
       currentSettings.auto_commit_silence = document.getElementById("check-vad-auto-commit").checked;
       currentSettings.silence_timeout_ms = parseInt(document.getElementById("input-silence-timeout").value) || 800;
       currentSettings.llm_enabled = document.getElementById("check-llm-enabled").checked;
       currentSettings.llm_endpoint = document.getElementById("input-llm-endpoint").value.trim() || "http://127.0.0.1:11434";
-      currentSettings.llm_model = document.getElementById("llm-model-select").value;
+      const llmSelectVal = document.getElementById("llm-model-select").value;
+      const llmCustomVal = (document.getElementById("input-llm-custom-model")?.value || "").trim();
+      currentSettings.llm_model = (llmSelectVal === "custom" && llmCustomVal) ? llmCustomVal : llmSelectVal;
       currentSettings.llm_transform_mode = document.getElementById("llm-mode-select").value;
 
       try {

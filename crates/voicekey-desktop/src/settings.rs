@@ -3,7 +3,11 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
+use std::sync::{LazyLock, RwLock};
 use tracing::info;
+
+static SETTINGS_CACHE: LazyLock<RwLock<Option<SettingsPayload>>> =
+    LazyLock::new(|| RwLock::new(None));
 
 /// Settings payload passed between frontend and backend.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -131,10 +135,25 @@ pub fn normalize_settings(settings: &mut SettingsPayload) {
     if settings.llm_model.trim().is_empty() {
         settings.llm_model = default_llm_model();
     }
+    if let (Some(x), Some(y)) = (settings.overlay_x, settings.overlay_y) {
+        if !x.is_finite()
+            || !y.is_finite()
+            || x <= -16384.0
+            || y <= -16384.0
+            || x >= 65536.0
+            || y >= 65536.0
+        {
+            settings.overlay_x = None;
+            settings.overlay_y = None;
+        }
+    } else {
+        settings.overlay_x = None;
+        settings.overlay_y = None;
+    }
 }
 
-/// Load settings from disk or return default settings.
-pub fn load_settings() -> SettingsPayload {
+/// Read settings directly from disk without updating or consulting the in-memory cache.
+pub fn load_settings_from_disk() -> SettingsPayload {
     let path = get_config_path();
     if path.exists() {
         if let Ok(content) = fs::read_to_string(&path) {
@@ -147,7 +166,33 @@ pub fn load_settings() -> SettingsPayload {
     SettingsPayload::default()
 }
 
-/// Save settings payload to disk.
+/// Load settings from in-memory cache (initializing from disk on first read).
+pub fn get_cached_settings() -> SettingsPayload {
+    if let Ok(guard) = SETTINGS_CACHE.read() {
+        if let Some(ref cached) = *guard {
+            return cached.clone();
+        }
+    }
+    let loaded = load_settings_from_disk();
+    if let Ok(mut guard) = SETTINGS_CACHE.write() {
+        if guard.is_none() {
+            *guard = Some(loaded.clone());
+        }
+        return guard.as_ref().cloned().unwrap_or(loaded);
+    }
+    loaded
+}
+
+/// Load settings from disk (if `VOICEKEY_CONFIG_DIR` is overridden or cache uninitialized) and refresh cache.
+pub fn load_settings() -> SettingsPayload {
+    let loaded = load_settings_from_disk();
+    if let Ok(mut guard) = SETTINGS_CACHE.write() {
+        *guard = Some(loaded.clone());
+    }
+    loaded
+}
+
+/// Save settings payload atomically to disk and refresh the in-memory cache.
 pub fn save_settings(settings: &SettingsPayload) -> Result<(), String> {
     let mut sanitized = settings.clone();
     normalize_settings(&mut sanitized);
@@ -164,8 +209,22 @@ pub fn save_settings(settings: &SettingsPayload) -> Result<(), String> {
     let json = serde_json::to_string_pretty(&sanitized)
         .map_err(|e| format!("Failed to serialize settings: {e}"))?;
 
-    fs::write(&path, json)
-        .map_err(|e| format!("Failed to write configuration file {}: {e}", path.display()))?;
+    let tmp_path = path.with_extension("json.tmp");
+    if fs::write(&tmp_path, &json).is_ok() {
+        if fs::rename(&tmp_path, &path).is_err() {
+            let _ = fs::remove_file(&tmp_path);
+            fs::write(&path, &json).map_err(|e| {
+                format!("Failed to write configuration file {}: {e}", path.display())
+            })?;
+        }
+    } else {
+        fs::write(&path, &json)
+            .map_err(|e| format!("Failed to write configuration file {}: {e}", path.display()))?;
+    }
+
+    if let Ok(mut guard) = SETTINGS_CACHE.write() {
+        *guard = Some(sanitized);
+    }
 
     info!("Settings persisted successfully to {}", path.display());
     Ok(())
@@ -208,5 +267,26 @@ mod tests {
             let parsed = Shortcut::from_str(s);
             assert!(parsed.is_ok(), "Failed to parse {}: {:?}", s, parsed.err());
         }
+    }
+
+    #[test]
+    fn test_normalize_settings_resets_corrupted_windows_minimized_coords() {
+        let mut s = SettingsPayload {
+            overlay_x: Some(-32000.0),
+            overlay_y: Some(-32000.0),
+            ..Default::default()
+        };
+        normalize_settings(&mut s);
+        assert_eq!(s.overlay_x, None);
+        assert_eq!(s.overlay_y, None);
+
+        let mut valid = SettingsPayload {
+            overlay_x: Some(400.0),
+            overlay_y: Some(32.0),
+            ..Default::default()
+        };
+        normalize_settings(&mut valid);
+        assert_eq!(valid.overlay_x, Some(400.0));
+        assert_eq!(valid.overlay_y, Some(32.0));
     }
 }

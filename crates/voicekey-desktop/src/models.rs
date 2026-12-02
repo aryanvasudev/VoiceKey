@@ -117,23 +117,66 @@ pub fn get_models_dir() -> PathBuf {
     std::env::temp_dir().join("voicekey").join("models")
 }
 
-/// Check if a model file exists on disk and return its size in MB.
+/// Check if a valid non-truncated model file exists on disk and return its size in MB.
 pub fn check_model_on_disk(filename: &str) -> Option<(PathBuf, f64)> {
     let mut search_dirs = vec![get_models_dir()];
     if let Some(c) = dirs::cache_dir() {
         search_dirs.push(c.join("voicekey").join("models"));
     }
 
+    let min_expected_bytes = get_available_presets()
+        .into_iter()
+        .find(|p| p.filename == filename)
+        .map(|p| p.size_bytes / 2)
+        .unwrap_or(1_000_000);
+
     for dir in search_dirs {
         let p = dir.join(filename);
         if p.exists() {
             if let Ok(meta) = fs::metadata(&p) {
-                let size_mb = meta.len() as f64 / 1_048_576.0;
-                return Some((p, size_mb));
+                if meta.len() >= min_expected_bytes {
+                    let size_mb = meta.len() as f64 / 1_048_576.0;
+                    return Some((p, size_mb));
+                }
             }
         }
     }
     None
+}
+
+/// Check whether any valid Whisper model preset or `.bin` file is available on disk.
+pub fn has_any_model_on_disk() -> bool {
+    get_available_presets()
+        .iter()
+        .any(|p| check_model_on_disk(&p.filename).is_some())
+}
+
+/// Delete a downloaded model file from disk.
+pub fn delete_model_from_disk(model_id: &str) -> Result<(), String> {
+    let preset = get_available_presets()
+        .into_iter()
+        .find(|p| p.id == model_id)
+        .ok_or_else(|| format!("Unknown model preset '{model_id}'"))?;
+
+    let mut deleted = false;
+    let mut dirs_to_check = vec![get_models_dir()];
+    if let Some(c) = dirs::cache_dir() {
+        dirs_to_check.push(c.join("voicekey").join("models"));
+    }
+
+    for dir in dirs_to_check {
+        let path = dir.join(&preset.filename);
+        if path.exists() {
+            fs::remove_file(&path)
+                .map_err(|e| format!("Failed to delete {}: {e}", path.display()))?;
+            deleted = true;
+        }
+    }
+
+    if deleted {
+        info!("Deleted Whisper model '{}' from disk", model_id);
+    }
+    Ok(())
 }
 
 /// Hardware-based model recommender profiling CPU instruction sets and threads.
