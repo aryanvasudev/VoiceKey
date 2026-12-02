@@ -1609,6 +1609,8 @@
     // ============================================================
     // Overlay Capsule Logic
     // ============================================================
+    const pillCard = document.getElementById("pill-card");
+    const pillInfo = document.querySelector(".pill-info");
     const pillDot = document.getElementById("pill-dot");
     const pillTitle = document.getElementById("pill-title");
     const pillTimer = document.getElementById("pill-timer");
@@ -1661,6 +1663,7 @@
 
     function applyOutcomeToPill(outcome) {
       if (!outcome) return;
+      lastOutcome = null;
       if (hideTimeout) { clearTimeout(hideTimeout); hideTimeout = null; }
       clearInterval(timerInterval);
       recordingStartTime = null;
@@ -1680,6 +1683,10 @@
       } else if (st === "no_model") {
         pillTitle.innerText = "No Model";
         pillTimer.innerText = "Open Settings";
+        pillDot.className = "status-dot error";
+      } else if (st === "mic_muted") {
+        pillTitle.innerText = "Mic Muted";
+        pillTimer.innerText = "Unmute mic";
         pillDot.className = "status-dot error";
       } else if (st === "mic_silent") {
         pillTitle.innerText = "Mic Silent";
@@ -1701,6 +1708,11 @@
         pillDot.className = "status-dot";
         lastOutcome = null;
         hideTimeout = null;
+        invoke("get_engine_status").then((status) => {
+          if (!status || status.state === "idle") {
+            invoke("hide_overlay").catch(() => {});
+          }
+        }).catch(() => {});
       }, 2200);
     }
 
@@ -1775,9 +1787,6 @@
     }
 
     // Native Drag Handle
-    const pillCard = document.getElementById("pill-card");
-    const pillInfo = document.querySelector(".pill-info");
-
     let dragPollInterval = null;
     let lastSavedX = null;
     let lastSavedY = null;

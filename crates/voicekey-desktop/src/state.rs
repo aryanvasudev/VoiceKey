@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
-use tokio::sync::{mpsc, oneshot, watch, Mutex as AsyncMutex};
+use tokio::sync::{broadcast, mpsc, oneshot, watch, Mutex as AsyncMutex};
 use tracing::{error, info, warn};
 
 use voicekey_core::audio::{AudioRecorder, AudioRecorderConfig};
@@ -69,13 +69,20 @@ pub struct DictationOutcome {
     pub message: String,
 }
 
+/// Ordered overlay lifecycle events emitted by the actor without watch coalescing.
+#[derive(Debug, Clone)]
+pub enum OverlayEvent {
+    State(EngineState),
+    Outcome(DictationOutcome),
+}
+
 /// Handle to communicate with the background state machine actor.
 #[derive(Clone)]
 pub struct EngineHandle {
     cmd_tx: mpsc::Sender<ActorCommand>,
     state_rx: watch::Receiver<EngineState>,
     partial_text_rx: watch::Receiver<String>,
-    outcome_rx: watch::Receiver<(u64, Option<DictationOutcome>)>,
+    overlay_tx: broadcast::Sender<OverlayEvent>,
 }
 
 impl EngineHandle {
@@ -137,8 +144,8 @@ impl EngineHandle {
         self.partial_text_rx.clone()
     }
 
-    pub fn subscribe_outcome(&self) -> watch::Receiver<(u64, Option<DictationOutcome>)> {
-        self.outcome_rx.clone()
+    pub fn subscribe_overlay_events(&self) -> broadcast::Receiver<OverlayEvent> {
+        self.overlay_tx.subscribe()
     }
 }
 
@@ -155,6 +162,9 @@ pub fn resolve_model_path(model_name: &str) -> Option<PathBuf> {
     let p = PathBuf::from(model_name);
     if is_valid_model_file(&p) {
         return Some(p);
+    }
+    if model_name.contains('/') || model_name.contains('\\') || p.is_absolute() {
+        return None;
     }
 
     let mut search_dirs = Vec::new();
@@ -283,20 +293,31 @@ fn notify_desktop(timeout_ms: &str, body: String) {
 #[cfg(not(target_os = "linux"))]
 fn notify_desktop(_timeout_ms: &str, _body: String) {}
 
+fn set_engine_state(
+    state_tx: &watch::Sender<EngineState>,
+    overlay_tx: &broadcast::Sender<OverlayEvent>,
+    state: &mut EngineState,
+    next: EngineState,
+) {
+    *state = next;
+    let _ = state_tx.send(next);
+    let _ = overlay_tx.send(OverlayEvent::State(next));
+}
+
 fn emit_outcome(
     outcome_tx: &watch::Sender<(u64, Option<DictationOutcome>)>,
+    overlay_tx: &broadcast::Sender<OverlayEvent>,
     outcome_seq: &mut u64,
     status: &str,
     message: impl Into<String>,
 ) {
+    let outcome = DictationOutcome {
+        status: status.to_string(),
+        message: message.into(),
+    };
     *outcome_seq = outcome_seq.wrapping_add(1);
-    let _ = outcome_tx.send((
-        *outcome_seq,
-        Some(DictationOutcome {
-            status: status.to_string(),
-            message: message.into(),
-        }),
-    ));
+    let _ = outcome_tx.send((*outcome_seq, Some(outcome.clone())));
+    let _ = overlay_tx.send(OverlayEvent::Outcome(outcome));
 }
 
 /// Spawn the Tokio actor state machine task using persisted desktop settings.
@@ -311,7 +332,9 @@ pub fn spawn_actor_with_settings(
     let (cmd_tx, mut cmd_rx) = mpsc::channel::<ActorCommand>(32);
     let (state_tx, state_rx) = watch::channel(EngineState::Idle);
     let (partial_tx, partial_rx) = watch::channel(String::new());
-    let (outcome_tx, outcome_rx) = watch::channel((0u64, None));
+    let (outcome_tx, _outcome_rx) = watch::channel((0u64, None));
+    let (overlay_tx, _) = broadcast::channel::<OverlayEvent>(64);
+    let overlay_tx_for_actor = overlay_tx.clone();
 
     let actor_cmd_tx = cmd_tx.clone();
     tauri::async_runtime::spawn(async move {
@@ -378,6 +401,7 @@ pub fn spawn_actor_with_settings(
                                 );
                                 emit_outcome(
                                     &outcome_tx,
+                                    &overlay_tx_for_actor,
                                     &mut outcome_seq,
                                     "no_model",
                                     format!("Model '{model_name}' missing"),
@@ -402,6 +426,7 @@ pub fn spawn_actor_with_settings(
                                 );
                                 emit_outcome(
                                     &outcome_tx,
+                                    &overlay_tx_for_actor,
                                     &mut outcome_seq,
                                     "error",
                                     format!("Mic error: {e}"),
@@ -413,8 +438,12 @@ pub fn spawn_actor_with_settings(
 
                             let rec_arc = Arc::new(std::sync::Mutex::new(recorder));
                             active_recorder = Some(Arc::clone(&rec_arc));
-                            state = EngineState::Recording;
-                            let _ = state_tx.send(state);
+                            set_engine_state(
+                                &state_tx,
+                                &overlay_tx_for_actor,
+                                &mut state,
+                                EngineState::Recording,
+                            );
 
                             // Pre-warm Whisper engine & run optional streaming/VAD loop off the actor loop.
                             let active_settings = settings.clone();
@@ -555,51 +584,74 @@ pub fn spawn_actor_with_settings(
                             voicekey_core::audio::play_sound_cue(
                                 voicekey_core::audio::SoundCue::Stop,
                             );
-                            state = EngineState::Transcribing;
-                            let _ = state_tx.send(state);
+                            set_engine_state(
+                                &state_tx,
+                                &overlay_tx_for_actor,
+                                &mut state,
+                                EngineState::Transcribing,
+                            );
 
-                            let (samples, had_stream_error) = if let Some(rec) =
+                            let (mut samples, stop_err, had_stream_error) = if let Some(rec) =
                                 active_recorder.take()
                             {
                                 tokio::task::spawn_blocking(move || {
                                     let mut guard = rec.lock().unwrap_or_else(|p| p.into_inner());
                                     let err = guard.has_stream_error();
-                                    let s = guard.stop().unwrap_or_default();
-                                    (s, err)
+                                    match guard.stop() {
+                                        Ok(s) => (s, None, err),
+                                        Err(e) => (Vec::new(), Some(e.to_string()), err),
+                                    }
                                 })
                                 .await
-                                .unwrap_or_default()
+                                .unwrap_or_else(|e| (Vec::new(), Some(e.to_string()), false))
                             } else {
-                                (Vec::new(), false)
+                                (Vec::new(), None, false)
                             };
 
                             if samples.is_empty() {
                                 warn!(
-                                    "No audio samples captured (stream_error={had_stream_error})."
+                                    "No audio samples captured (stream_error={had_stream_error}, stop_err={stop_err:?})."
                                 );
                                 voicekey_core::audio::play_sound_cue(
                                     voicekey_core::audio::SoundCue::Error,
                                 );
-                                emit_outcome(
-                                    &outcome_tx,
-                                    &mut outcome_seq,
-                                    if had_stream_error {
-                                        "error"
-                                    } else {
-                                        "mic_silent"
-                                    },
-                                    if had_stream_error {
-                                        "Audio stream error"
-                                    } else {
-                                        "No audio captured"
-                                    },
+                                if stop_err.is_some() || had_stream_error {
+                                    emit_outcome(
+                                        &outcome_tx,
+                                        &overlay_tx_for_actor,
+                                        &mut outcome_seq,
+                                        "error",
+                                        "Audio stream error",
+                                    );
+                                } else if voicekey_core::audio::is_default_input_muted() == Some(true)
+                                {
+                                    emit_outcome(
+                                        &outcome_tx,
+                                        &overlay_tx_for_actor,
+                                        &mut outcome_seq,
+                                        "mic_muted",
+                                        "Microphone is muted",
+                                    );
+                                } else {
+                                    emit_outcome(
+                                        &outcome_tx,
+                                        &overlay_tx_for_actor,
+                                        &mut outcome_seq,
+                                        "mic_silent",
+                                        "No audio captured",
+                                    );
+                                }
+                                set_engine_state(
+                                    &state_tx,
+                                    &overlay_tx_for_actor,
+                                    &mut state,
+                                    EngineState::Idle,
                                 );
-                                state = EngineState::Idle;
-                                let _ = state_tx.send(state);
                                 continue;
                             }
 
-                            // Voice Activity Detection Check
+                            // Remove DC offset before evaluating RMS/peak and VAD
+                            EnergyVad::remove_dc_offset(&mut samples);
                             let rms = voicekey_core::vad::EnergyVad::calculate_rms(&samples);
                             let peak = voicekey_core::vad::EnergyVad::calculate_peak(&samples);
                             let duration_s = samples.len() as f64 / 16000.0;
@@ -613,7 +665,8 @@ pub fn spawn_actor_with_settings(
 
                             let vad = EnergyVad::default();
                             let has_voice = vad.has_speech(&samples);
-                            if !has_voice && (duration_s < 0.5 || rms < 0.0001) {
+                            let is_dead_silent = rms < 0.00005 && peak < 0.0005;
+                            if !has_voice && (duration_s < 0.5 || is_dead_silent) {
                                 info!(
                                     "No speech detected (RMS: {:.6}, Peak: {:.6}, Duration: {:.2}s), returning to Idle.",
                                     rms, peak, duration_s
@@ -621,29 +674,49 @@ pub fn spawn_actor_with_settings(
                                 voicekey_core::audio::play_sound_cue(
                                     voicekey_core::audio::SoundCue::Error,
                                 );
-                                if rms < 0.0001 {
-                                    notify_desktop(
-                                        "3500",
-                                        "Microphone input is silent (RMS: 0.0). Check if your microphone is muted or volume is low.".into(),
-                                    );
-                                    emit_outcome(
-                                        &outcome_tx,
-                                        &mut outcome_seq,
-                                        "mic_silent",
-                                        "Mic input silent",
-                                    );
+                                if is_dead_silent {
+                                    if voicekey_core::audio::is_default_input_muted() == Some(true)
+                                    {
+                                        emit_outcome(
+                                            &outcome_tx,
+                                            &overlay_tx_for_actor,
+                                            &mut outcome_seq,
+                                            "mic_muted",
+                                            "Microphone is muted",
+                                        );
+                                    } else {
+                                        notify_desktop(
+                                            "3500",
+                                            "Microphone input is silent (RMS: 0.0). Check if your microphone is muted or volume is low.".into(),
+                                        );
+                                        emit_outcome(
+                                            &outcome_tx,
+                                            &overlay_tx_for_actor,
+                                            &mut outcome_seq,
+                                            "mic_silent",
+                                            "Mic input silent",
+                                        );
+                                    }
                                 } else {
                                     emit_outcome(
                                         &outcome_tx,
+                                        &overlay_tx_for_actor,
                                         &mut outcome_seq,
                                         "empty",
                                         "No speech detected",
                                     );
                                 }
-                                state = EngineState::Idle;
-                                let _ = state_tx.send(state);
+                                set_engine_state(
+                                    &state_tx,
+                                    &overlay_tx_for_actor,
+                                    &mut state,
+                                    EngineState::Idle,
+                                );
                                 continue;
                             }
+
+                            // Peak-safe gain normalization for quiet microphones before Whisper
+                            EnergyVad::normalize_peak(&mut samples, 0.85, 20.0);
 
                             let engine = match get_or_load_engine(
                                 &cached_engine,
@@ -665,12 +738,17 @@ pub fn spawn_actor_with_settings(
                                     );
                                     emit_outcome(
                                         &outcome_tx,
+                                        &overlay_tx_for_actor,
                                         &mut outcome_seq,
                                         "no_model",
                                         format!("Model '{model_name}' missing"),
                                     );
-                                    state = EngineState::Idle;
-                                    let _ = state_tx.send(state);
+                                    set_engine_state(
+                                        &state_tx,
+                                        &overlay_tx_for_actor,
+                                        &mut state,
+                                        EngineState::Idle,
+                                    );
                                     continue;
                                 }
                             };
@@ -690,12 +768,17 @@ pub fn spawn_actor_with_settings(
                                     );
                                     emit_outcome(
                                         &outcome_tx,
+                                        &overlay_tx_for_actor,
                                         &mut outcome_seq,
                                         "error",
                                         format!("Transcribe error: {e}"),
                                     );
-                                    state = EngineState::Idle;
-                                    let _ = state_tx.send(state);
+                                    set_engine_state(
+                                        &state_tx,
+                                        &overlay_tx_for_actor,
+                                        &mut state,
+                                        EngineState::Idle,
+                                    );
                                     continue;
                                 }
                                 Err(e) => {
@@ -705,12 +788,17 @@ pub fn spawn_actor_with_settings(
                                     );
                                     emit_outcome(
                                         &outcome_tx,
+                                        &overlay_tx_for_actor,
                                         &mut outcome_seq,
                                         "error",
                                         "Transcription task failed",
                                     );
-                                    state = EngineState::Idle;
-                                    let _ = state_tx.send(state);
+                                    set_engine_state(
+                                        &state_tx,
+                                        &overlay_tx_for_actor,
+                                        &mut state,
+                                        EngineState::Idle,
+                                    );
                                     continue;
                                 }
                             };
@@ -721,8 +809,12 @@ pub fn spawn_actor_with_settings(
                             );
 
                             if !result.text.trim().is_empty() {
-                                state = EngineState::Pasting;
-                                let _ = state_tx.send(state);
+                                set_engine_state(
+                                    &state_tx,
+                                    &overlay_tx_for_actor,
+                                    &mut state,
+                                    EngineState::Pasting,
+                                );
                                 voicekey_core::audio::play_sound_cue(
                                     voicekey_core::audio::SoundCue::Complete,
                                 );
@@ -796,6 +888,7 @@ pub fn spawn_actor_with_settings(
                                         notify_desktop("2000", format!("Pasted: \"{}\"", preview));
                                         emit_outcome(
                                             &outcome_tx,
+                                            &overlay_tx_for_actor,
                                             &mut outcome_seq,
                                             "pasted",
                                             "Done",
@@ -811,6 +904,7 @@ pub fn spawn_actor_with_settings(
                                         );
                                         emit_outcome(
                                             &outcome_tx,
+                                            &overlay_tx_for_actor,
                                             &mut outcome_seq,
                                             "copied_only",
                                             "Press Ctrl+V",
@@ -823,6 +917,7 @@ pub fn spawn_actor_with_settings(
                                         );
                                         emit_outcome(
                                             &outcome_tx,
+                                            &overlay_tx_for_actor,
                                             &mut outcome_seq,
                                             "error",
                                             "Clipboard error",
@@ -832,6 +927,7 @@ pub fn spawn_actor_with_settings(
                                         error!("Paste worker task failed: {e}");
                                         emit_outcome(
                                             &outcome_tx,
+                                            &overlay_tx_for_actor,
                                             &mut outcome_seq,
                                             "error",
                                             "Paste task failed",
@@ -846,17 +942,30 @@ pub fn spawn_actor_with_settings(
                                 notify_desktop("3000", "No speech recognized in audio.".into());
                                 emit_outcome(
                                     &outcome_tx,
+                                    &overlay_tx_for_actor,
                                     &mut outcome_seq,
                                     "empty",
                                     "No speech recognized",
                                 );
                             }
 
-                            state = EngineState::Idle;
-                            let _ = state_tx.send(state);
+                            set_engine_state(
+                                &state_tx,
+                                &overlay_tx_for_actor,
+                                &mut state,
+                                EngineState::Idle,
+                            );
                         }
-                        _ => {
-                            warn!("Toggle ignored during {:?} state.", state);
+                        EngineState::Transcribing | EngineState::Pasting => {
+                            info!("Toggle received during {:?}; returning to Idle.", state);
+                            current_session_id = current_session_id.wrapping_add(1);
+                            let _ = partial_tx.send(String::new());
+                            set_engine_state(
+                                &state_tx,
+                                &overlay_tx_for_actor,
+                                &mut state,
+                                EngineState::Idle,
+                            );
                         }
                     }
                 }
@@ -874,8 +983,12 @@ pub fn spawn_actor_with_settings(
                             })
                             .await;
                         }
-                        state = EngineState::Idle;
-                        let _ = state_tx.send(state);
+                        set_engine_state(
+                            &state_tx,
+                            &overlay_tx_for_actor,
+                            &mut state,
+                            EngineState::Idle,
+                        );
                     }
                 }
                 ActorCommand::SetModel(new_model) => {
@@ -918,8 +1031,12 @@ pub fn spawn_actor_with_settings(
                                 })
                                 .await;
                             }
-                            state = EngineState::Idle;
-                            let _ = state_tx.send(state);
+                            set_engine_state(
+                                &state_tx,
+                                &overlay_tx_for_actor,
+                                &mut state,
+                                EngineState::Idle,
+                            );
                         }
                     }
                 }
@@ -939,7 +1056,7 @@ pub fn spawn_actor_with_settings(
         cmd_tx,
         state_rx,
         partial_text_rx: partial_rx,
-        outcome_rx,
+        overlay_tx,
     }
 }
 

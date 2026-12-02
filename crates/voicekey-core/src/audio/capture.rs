@@ -86,6 +86,125 @@ fn spawn_unmute_async() {
 #[cfg(not(target_os = "linux"))]
 fn spawn_unmute_async() {}
 
+/// Query whether the OS default microphone input is hardware-muted.
+/// Returns `Some(true)` if muted, `Some(false)` if unmuted, or `None` if unavailable.
+#[cfg(target_os = "windows")]
+pub fn is_default_input_muted() -> Option<bool> {
+    use std::ffi::c_void;
+    use windows_sys::core::GUID;
+    use windows_sys::Win32::Foundation::{RPC_E_CHANGED_MODE, S_FALSE, S_OK};
+    use windows_sys::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
+    };
+
+    const CLSID_MM_DEVICE_ENUMERATOR: GUID = GUID::from_u128(0xbcde0395_e52f_467c_8e3d_c4579291692e);
+    const IID_IMM_DEVICE_ENUMERATOR: GUID = GUID::from_u128(0xa95664d2_9614_4f35_a746_de8db63617e6);
+    const IID_IAUDIO_ENDPOINT_VOLUME: GUID = GUID::from_u128(0x5cdf2c82_841e_4546_9722_0cf74078229a);
+
+    #[repr(C)]
+    struct IUnknownVtbl {
+        query_interface: unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> i32,
+        add_ref: unsafe extern "system" fn(*mut c_void) -> u32,
+        release: unsafe extern "system" fn(*mut c_void) -> u32,
+    }
+
+    #[repr(C)]
+    struct IMMDeviceEnumeratorVtbl {
+        base: IUnknownVtbl,
+        enum_audio_endpoints: *const c_void,
+        get_default_audio_endpoint:
+            unsafe extern "system" fn(*mut c_void, u32, u32, *mut *mut c_void) -> i32,
+    }
+
+    #[repr(C)]
+    struct IMMDeviceVtbl {
+        base: IUnknownVtbl,
+        activate:
+            unsafe extern "system" fn(*mut c_void, *const GUID, u32, *const c_void, *mut *mut c_void) -> i32,
+    }
+
+    #[repr(C)]
+    struct IAudioEndpointVolumeVtbl {
+        base: IUnknownVtbl,
+        _pad: [*const c_void; 11],
+        get_mute: unsafe extern "system" fn(*mut c_void, *mut i32) -> i32,
+    }
+
+    unsafe {
+        let hr_init = CoInitializeEx(std::ptr::null(), COINIT_MULTITHREADED as u32);
+        let need_uninit = hr_init == S_OK || hr_init == S_FALSE;
+        if hr_init < 0 && hr_init != RPC_E_CHANGED_MODE {
+            return None;
+        }
+
+        let mut enumerator: *mut c_void = std::ptr::null_mut();
+        let hr = CoCreateInstance(
+            &CLSID_MM_DEVICE_ENUMERATOR,
+            std::ptr::null_mut(),
+            CLSCTX_ALL,
+            &IID_IMM_DEVICE_ENUMERATOR,
+            &mut enumerator,
+        );
+        if hr < 0 || enumerator.is_null() {
+            if need_uninit {
+                CoUninitialize();
+            }
+            return None;
+        }
+
+        let mut device: *mut c_void = std::ptr::null_mut();
+        let enum_vtbl = &*(*(enumerator as *const *const IMMDeviceEnumeratorVtbl));
+        let hr_dev = (enum_vtbl.get_default_audio_endpoint)(enumerator, 1, 0, &mut device);
+        (enum_vtbl.base.release)(enumerator);
+
+        if hr_dev < 0 || device.is_null() {
+            if need_uninit {
+                CoUninitialize();
+            }
+            return None;
+        }
+
+        let mut ep_vol: *mut c_void = std::ptr::null_mut();
+        let dev_vtbl = &*(*(device as *const *const IMMDeviceVtbl));
+        let hr_act = (dev_vtbl.activate)(
+            device,
+            &IID_IAUDIO_ENDPOINT_VOLUME,
+            CLSCTX_ALL,
+            std::ptr::null(),
+            &mut ep_vol,
+        );
+        (dev_vtbl.base.release)(device);
+
+        if hr_act < 0 || ep_vol.is_null() {
+            if need_uninit {
+                CoUninitialize();
+            }
+            return None;
+        }
+
+        let mut muted: i32 = 0;
+        let vol_vtbl = &*(*(ep_vol as *const *const IAudioEndpointVolumeVtbl));
+        let hr_mute = (vol_vtbl.get_mute)(ep_vol, &mut muted);
+        (vol_vtbl.base.release)(ep_vol);
+
+        if need_uninit {
+            CoUninitialize();
+        }
+
+        if hr_mute >= 0 {
+            Some(muted != 0)
+        } else {
+            None
+        }
+    }
+}
+
+/// Query whether the OS default microphone input is hardware-muted.
+#[cfg(not(target_os = "windows"))]
+pub fn is_default_input_muted() -> Option<bool> {
+    None
+}
+
 #[cfg(target_os = "linux")]
 fn pick_preferred_linux_device(devs: &[Device]) -> Option<Device> {
     // 1. Prefer PipeWire Sound Server if present.
@@ -450,31 +569,7 @@ impl AudioRecorder {
             .build_input_stream(
                 config.config(),
                 move |data: &[T], _: &cpal::InputCallbackInfo| {
-                    let mono_samples: Vec<f32> = if channels <= 1 {
-                        data.iter()
-                            .map(|&s| {
-                                let v = f32::from_sample(s);
-                                if v.is_finite() {
-                                    v.clamp(-1.0, 1.0)
-                                } else {
-                                    0.0
-                                }
-                            })
-                            .collect()
-                    } else {
-                        let inv = 1.0 / channels as f32;
-                        data.chunks_exact(channels)
-                            .map(|frame| {
-                                let sum: f32 = frame.iter().map(|&s| f32::from_sample(s)).sum();
-                                let v = sum * inv;
-                                if v.is_finite() {
-                                    v.clamp(-1.0, 1.0)
-                                } else {
-                                    0.0
-                                }
-                            })
-                            .collect()
-                    };
+                    let mono_samples = downmix_interleaved_to_mono(data, channels);
 
                     if mono_samples.is_empty() {
                         return;
@@ -687,9 +782,123 @@ impl AudioRecorder {
     }
 }
 
+/// Downmix interleaved multi-channel samples to mono without letting dead or
+/// out-of-phase channels cancel out active microphone speech.
+fn downmix_interleaved_to_mono<T>(data: &[T], channels: usize) -> Vec<f32>
+where
+    T: Sample + cpal::SizedSample,
+    f32: cpal::FromSample<T>,
+{
+    let sanitize = |v: f32| -> f32 {
+        if v.is_finite() {
+            v.clamp(-1.0, 1.0)
+        } else {
+            0.0
+        }
+    };
+
+    if channels <= 1 {
+        return data
+            .iter()
+            .map(|&s| sanitize(f32::from_sample(s)))
+            .collect();
+    }
+
+    let num_frames = data.len() / channels;
+    if num_frames == 0 {
+        return Vec::new();
+    }
+
+    let mut energies = vec![0.0f32; channels];
+    let mut avg_energy = 0.0f32;
+    let inv_all = 1.0 / channels as f32;
+
+    for frame in data.chunks_exact(channels) {
+        let mut sum = 0.0f32;
+        for (c, &s) in frame.iter().enumerate() {
+            let v = sanitize(f32::from_sample(s));
+            energies[c] += v * v;
+            sum += v;
+        }
+        let avg = sum * inv_all;
+        avg_energy += avg * avg;
+    }
+
+    let mut max_ch = 0usize;
+    let mut max_energy = 0.0f32;
+    for (c, &e) in energies.iter().enumerate() {
+        if e > max_energy {
+            max_energy = e;
+            max_ch = c;
+        }
+    }
+
+    // Normal multi-channel path when averaging preserves signal energy.
+    if max_energy <= 0.0 || avg_energy >= max_energy * 0.25 {
+        return data
+            .chunks_exact(channels)
+            .map(|frame| {
+                let sum: f32 = frame.iter().map(|&s| sanitize(f32::from_sample(s))).sum();
+                sanitize(sum * inv_all)
+            })
+            .collect();
+    }
+
+    // Check if ignoring dead/silent channels restores signal energy.
+    let active: Vec<usize> = energies
+        .iter()
+        .enumerate()
+        .filter(|(_, &e)| e >= max_energy * 0.25)
+        .map(|(c, _)| c)
+        .collect();
+
+    if active.len() > 1 {
+        let inv_active = 1.0 / active.len() as f32;
+        let mut active_energy = 0.0f32;
+        for frame in data.chunks_exact(channels) {
+            let sum: f32 = active.iter().map(|&c| sanitize(f32::from_sample(frame[c]))).sum();
+            let avg = sum * inv_active;
+            active_energy += avg * avg;
+        }
+        if active_energy >= max_energy * 0.25 {
+            return data
+                .chunks_exact(channels)
+                .map(|frame| {
+                    let sum: f32 = active.iter().map(|&c| sanitize(f32::from_sample(frame[c]))).sum();
+                    sanitize(sum * inv_active)
+                })
+                .collect();
+        }
+    }
+
+    // Out-of-phase cancellation fallback: use the strongest active channel.
+    data.chunks_exact(channels)
+        .map(|frame| sanitize(f32::from_sample(frame[max_ch])))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_downmix_preserves_out_of_phase_and_dead_channels() {
+        // Out-of-phase stereo [x, -x] would cancel to 0 under naive averaging.
+        let out_of_phase = vec![0.4f32, -0.4, 0.2, -0.2, -0.5, 0.5];
+        let mono = downmix_interleaved_to_mono(&out_of_phase, 2);
+        assert_eq!(mono, vec![0.4, 0.2, -0.5]);
+
+        // 4-channel array with only channel 2 active should not attenuate by 4x.
+        let dead_ch = vec![0.0f32, 0.0, 0.6, 0.0, 0.0, 0.0, -0.3, 0.0];
+        let mono_dead = downmix_interleaved_to_mono(&dead_ch, 4);
+        assert_eq!(mono_dead, vec![0.6, -0.3]);
+
+        // Normal in-phase stereo averages cleanly.
+        let stereo = vec![0.4f32, 0.6, -0.2, -0.4];
+        let mono_stereo = downmix_interleaved_to_mono(&stereo, 2);
+        assert!((mono_stereo[0] - 0.5).abs() < 1e-6);
+        assert!((mono_stereo[1] + 0.3).abs() < 1e-6);
+    }
 
     #[test]
     fn test_list_and_default_devices_query() {

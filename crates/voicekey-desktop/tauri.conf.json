@@ -25,7 +25,8 @@
         "decorations": false,
         "shadow": false,
         "alwaysOnTop": true,
-        "skipTaskbar": true
+        "skipTaskbar": true,
+        "focus": false
       },
       {
         "title": "VoiceKey Settings",

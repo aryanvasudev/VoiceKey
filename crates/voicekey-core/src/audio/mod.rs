@@ -8,7 +8,10 @@ pub mod wav;
 
 pub use buffer::PreRollBuffer;
 #[cfg(not(target_os = "android"))]
-pub use capture::{AudioCaptureManager, AudioDeviceInfo, AudioRecorder, AudioRecorderConfig};
+pub use capture::{
+    is_default_input_muted, AudioCaptureManager, AudioDeviceInfo, AudioRecorder,
+    AudioRecorderConfig,
+};
 pub use downmix::downmix_to_mono;
 pub use feedback::{play_sound_cue, SoundCue};
 pub use resampler::{AudioResampler, StreamingResampler};

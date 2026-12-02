@@ -339,8 +339,12 @@ pub fn show_overlay_window(win: &tauri::WebviewWindow) {
 
     // 1. Pre-configure position prior to show
     let _ = win.set_position(pos);
+    let _ = win.set_focusable(false);
 
-    // 2. Map window and assert always-on-top without stealing focus
+    // 2. Map window and assert always-on-top without stealing focus.
+    // Call win.show() alongside Win32 SW_SHOWNOACTIVATE so tao's internal
+    // WindowFlags::VISIBLE stays true and subsequent win.hide() calls take effect.
+    let _ = win.show();
     #[cfg(target_os = "windows")]
     {
         use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -367,14 +371,11 @@ pub fn show_overlay_window(win: &tauri::WebviewWindow) {
                 );
                 ShowWindow(hwnd.0 as _, SW_SHOWNOACTIVATE);
             }
-        } else {
-            let _ = win.show();
         }
     }
 
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = win.show();
         let _ = win.set_always_on_top(true);
     }
 
@@ -388,11 +389,27 @@ pub fn show_overlay_window(win: &tauri::WebviewWindow) {
     });
 }
 
+/// Reliably hide the floating overlay window and persist its last valid coordinates.
+pub fn hide_overlay_window(win: &tauri::WebviewWindow) {
+    save_valid_overlay_position(win);
+    let _ = win.hide();
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{IsWindowVisible, ShowWindow, SW_HIDE};
+        if let Ok(hwnd) = win.hwnd() {
+            unsafe {
+                if IsWindowVisible(hwnd.0 as _) != 0 {
+                    ShowWindow(hwnd.0 as _, SW_HIDE);
+                }
+            }
+        }
+    }
+}
+
 #[tauri::command]
 pub fn hide_overlay(app: AppHandle) -> Result<(), String> {
     if let Some(win) = app.get_webview_window("overlay") {
-        save_valid_overlay_position(&win);
-        let _ = win.hide();
+        hide_overlay_window(&win);
     }
     Ok(())
 }

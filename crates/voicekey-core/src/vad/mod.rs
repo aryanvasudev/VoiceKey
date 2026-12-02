@@ -57,6 +57,33 @@ impl EnergyVad {
             .fold(0.0f32, |acc, val| acc.max(val))
     }
 
+    /// Remove DC offset (mean bias) in-place so hardware bias does not skew RMS/VAD.
+    pub fn remove_dc_offset(samples: &mut [f32]) {
+        if samples.is_empty() {
+            return;
+        }
+        let mean: f32 = samples.iter().copied().sum::<f32>() / samples.len() as f32;
+        if mean.abs() > 1e-6 && mean.is_finite() {
+            for s in samples.iter_mut() {
+                *s -= mean;
+            }
+        }
+    }
+
+    /// Normalize quiet audio toward `target_peak` without exceeding `max_gain`.
+    pub fn normalize_peak(samples: &mut [f32], target_peak: f32, max_gain: f32) {
+        let peak = Self::calculate_peak(samples);
+        if peak < 1e-6 || peak >= target_peak {
+            return;
+        }
+        let gain = (target_peak / peak).min(max_gain);
+        if gain > 1.05 {
+            for s in samples.iter_mut() {
+                *s = (*s * gain).clamp(-1.0, 1.0);
+            }
+        }
+    }
+
     /// Check if the overall audio contains active voice speech above threshold.
     ///
     /// Returns false if audio is completely silent or below threshold, which
@@ -68,6 +95,11 @@ impl EnergyVad {
 
         let rms = Self::calculate_rms(samples);
         if rms >= self.config.energy_threshold {
+            return true;
+        }
+
+        let peak = Self::calculate_peak(samples);
+        if peak >= (self.config.energy_threshold * 3.0).max(0.004) {
             return true;
         }
 
