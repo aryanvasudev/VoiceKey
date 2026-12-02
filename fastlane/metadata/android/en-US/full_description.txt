@@ -6,7 +6,7 @@ Key Features:
 - 100% Offline & Private: No audio recordings or transcriptions ever leave your device.
 - Direct Text Insertion: Seamless InputMethodService keyboard that types directly into any Android application via InputConnection.
 - Real-time Waveform: Fluid audio visualization while speaking.
-- In-App Model Downloader: Download verified quantized Whisper models (Tiny.en and Base.en) with automatic SHA-256 integrity validation.
+- In-App Model Downloader: Download verified on-device speech models (Fast, Balanced, and Precise) with automatic integrity checks.
 - Custom Vocabulary Prompts: Hotword priming for programming terms, Kubernetes, custom jargon, and foreign names.
 - Spoken Punctuation: Automatic replacement of spoken terms like "comma", "period", "question mark", and "new line".
 - Haptic Feedback: Tactile feedback on tap-to-talk.

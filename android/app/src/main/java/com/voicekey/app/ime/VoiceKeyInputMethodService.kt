@@ -205,7 +205,7 @@ class VoiceKeyInputMethodService : InputMethodService() {
 
         try {
             waveformView?.setRecording(true)
-            micButton?.setColorFilter(Color.parseColor("#EF4444")) // Crimson recording indicator
+            micButton?.setColorFilter(Color.parseColor("#F1E9D8")) // Brand cream indicator while vermilion button pulses
             statusTextView?.text = getString(R.string.status_recording)
 
             audioRecorder.start { normalizedAmp ->

@@ -13,7 +13,7 @@
 
   ⭐ If you find VoiceKey helpful, please star the repository!
 
-  [About](#about-voicekey) • [What It Does](#what-voicekey-does) • [How It Works](#how-it-works) • [Download & Install](#download--installation) • [How to Use](#how-to-use) • [Choose a Model](#choosing-an-ai-model) • [For Power Users](#for-power-users--developers)
+  [About](#about-voicekey) • [What It Does](#what-voicekey-does) • [How It Works](#how-it-works) • [Download & Install](#download--installation) • [How to Use](#how-to-use) • [Choose a Model](#choosing-a-speech-model) • [For Power Users](#for-power-users--developers)
 
 </div>
 
@@ -103,9 +103,9 @@ This script automatically sets up the VoiceKey desktop launcher, system tray ico
 Launch **VoiceKey** from your application menu or desktop shortcut.
 - A small floating microphone pill will appear on your screen.
 - A VoiceKey icon will appear in your system tray (taskbar notification area):
-  - 🟢 **Green:** Ready & idle
-  - 🔴 **Red:** Recording your voice
-  - 🟡 **Yellow:** Transcribing speech
+  - **Forest & Cream:** Ready & idle
+  - **Vermilion:** Listening to your voice
+  - **Cream & Forest:** Transcribing speech
 
 ### 2. Dictate Your Text
 Place your cursor in any text box (such as an email, text message, or document):
@@ -131,19 +131,18 @@ Right-click or click the system tray icon to open **Settings**:
 
 ---
 
-## Choosing an AI Model
+## Choosing a Speech Model
 
-VoiceKey uses compact, optimized Whisper speech models. You can download and switch models right inside the desktop Settings window under the **Models** tab:
+VoiceKey uses compact, on-device speech models. You can download and switch models right inside the desktop Settings window under the **Speech Models** tab:
 
-| Model | Download Size | Speed | Accuracy | Best For |
-| :--- | :--- | :--- | :--- | :--- |
-| **`tiny.en`** | ~75 MB | ⚡ Instant (<250ms) | Good | Quick messages, older laptops, battery efficiency |
-| **`base.en`** | ~142 MB | 🚀 Very Fast (~400ms) | Great *(Recommended)* | Daily writing, emails, general dictation |
-| **`small.en`** | ~466 MB | 🎯 Fast (~900ms) | Excellent | Accents, technical vocabulary, scientific terms |
-| **`medium.en`**| ~1.5 GB | ⏱️ Balanced (~2.2s) | Maximum | Complex prose, multi-language dictation |
+| Model | Speed | Accuracy | Best For |
+| :--- | :--- | :--- | :--- |
+| **Fast** | Instant | Good | Quick messages, older laptops, battery efficiency |
+| **Balanced** | Very Fast | Great *(Recommended)* | Daily writing, emails, general dictation |
+| **Precise** | Fast | Excellent | Accents, technical vocabulary, scientific terms |
 
 > [!TIP]
-> **Recommendation:** Start with **`base.en`**. It provides the ideal balance of accuracy and sub-second speed for everyday typing.
+> **Recommendation:** Start with **Balanced**. It provides the ideal balance of accuracy and responsiveness for everyday typing.
 
 ---
 

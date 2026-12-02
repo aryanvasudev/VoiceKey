@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.VoiceKey" parent="Theme.Material3.DayNight.NoActionBar">
-        <item name="colorPrimary">#6366F1</item>
-        <item name="colorSecondary">#818CF8</item>
-        <item name="android:statusBarColor">#09090B</item>
-        <item name="android:windowBackground">#09090B</item>
+        <item name="colorPrimary">#12332B</item>
+        <item name="colorSecondary">#E4572E</item>
+        <item name="android:statusBarColor">#12332B</item>
+        <item name="android:windowBackground">#E9E1CF</item>
     </style>
 </resources>

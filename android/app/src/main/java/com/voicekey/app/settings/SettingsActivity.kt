@@ -181,17 +181,17 @@ class SettingsActivity : AppCompatActivity() {
 
         if (isActive) {
             card.statusText.text = "Active"
-            card.statusText.setTextColor(Color.parseColor("#4ADE80")) // Green
+            card.statusText.setTextColor(Color.parseColor("#12332B")) // Deep Forest
             card.actionButton.text = "Selected"
             card.actionButton.isEnabled = false
         } else if (isDownloaded) {
             card.statusText.text = "Downloaded"
-            card.statusText.setTextColor(Color.parseColor("#A1A1AA"))
+            card.statusText.setTextColor(Color.parseColor("#475B54"))
             card.actionButton.text = "Activate"
             card.actionButton.isEnabled = true
         } else {
             card.statusText.text = "Not Downloaded"
-            card.statusText.setTextColor(Color.parseColor("#71717A"))
+            card.statusText.setTextColor(Color.parseColor("#6B6558"))
             card.actionButton.text = "Download"
             card.actionButton.isEnabled = true
         }
@@ -215,7 +215,7 @@ class SettingsActivity : AppCompatActivity() {
             card.progressBar.visibility = View.VISIBLE
             card.progressBar.progress = 0
             card.statusText.text = "Downloading..."
-            card.statusText.setTextColor(Color.parseColor("#818CF8"))
+            card.statusText.setTextColor(Color.parseColor("#E4572E"))
 
             lifecycleScope.launch {
                 android.util.Log.i("VoiceKeySettings", "Starting download for ${preset.id} from ${preset.url}")

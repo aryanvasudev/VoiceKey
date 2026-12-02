@@ -4,21 +4,21 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#0F0F12">
+    android:background="#E9E1CF">
 
     <com.google.android.material.appbar.AppBarLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="#18181B">
+        android:background="#12332B">
 
         <androidx.appcompat.widget.Toolbar
             android:id="@+id/toolbar"
             android:layout_width="match_parent"
             android:layout_height="?attr/actionBarSize"
             app:title="@string/app_name"
-            app:titleTextColor="#FFFFFF"
-            app:subtitle="Offline Speech-to-Text IME Settings"
-            app:subtitleTextColor="#A1A1AA" />
+            app:titleTextColor="#F1E9D8"
+            app:subtitle="Voice Typing Keyboard"
+            app:subtitleTextColor="#C9C0AD" />
 
     </com.google.android.material.appbar.AppBarLayout>
 
@@ -38,9 +38,9 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="16dp"
-                app:cardBackgroundColor="#27272A"
+                app:cardBackgroundColor="#F7F2E7"
                 app:cardCornerRadius="12dp"
-                app:strokeColor="#3F3F46"
+                app:strokeColor="#D8CEBA"
                 app:strokeWidth="1dp">
 
                 <LinearLayout
@@ -53,7 +53,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:text="Keyboard Activation"
-                        android:textColor="#FFFFFF"
+                        android:textColor="#12332B"
                         android:textSize="16sp"
                         android:textStyle="bold" />
 
@@ -61,8 +61,8 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
-                        android:text="Enable VoiceKey in system settings to use on-device voice typing in any app."
-                        android:textColor="#A1A1AA"
+                        android:text="Enable VoiceKey in system settings to use private on-device voice typing in any app."
+                        android:textColor="#475B54"
                         android:textSize="13sp" />
 
                     <LinearLayout
@@ -77,8 +77,9 @@
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
                             android:layout_marginEnd="8dp"
-                            android:backgroundTint="#4F46E5"
-                            android:text="Enable IME"
+                            android:backgroundTint="#12332B"
+                            android:textColor="#F1E9D8"
+                            android:text="Enable Keyboard"
                             android:textSize="12sp"
                             android:textAllCaps="false" />
 
@@ -87,8 +88,9 @@
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:backgroundTint="#3F3F46"
-                            android:text="Select IME"
+                            android:backgroundTint="#E4572E"
+                            android:textColor="#F1E9D8"
+                            android:text="Choose Keyboard"
                             android:textSize="12sp"
                             android:textAllCaps="false" />
 
@@ -98,25 +100,25 @@
 
             </com.google.android.material.card.MaterialCardView>
 
-            <!-- Section 1: GGML Whisper Models -->
+            <!-- Section 1: Speech Models -->
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Offline Whisper Models"
-                android:textColor="#818CF8"
+                android:text="Speech Models"
+                android:textColor="#12332B"
                 android:textSize="14sp"
                 android:textStyle="bold"
                 android:layout_marginBottom="8dp" />
 
-            <!-- Model Card: Tiny.en -->
+            <!-- Model Card: Fast -->
             <com.google.android.material.card.MaterialCardView
                 android:id="@+id/card_model_tiny"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="10dp"
-                app:cardBackgroundColor="#18181B"
+                app:cardBackgroundColor="#F7F2E7"
                 app:cardCornerRadius="10dp"
-                app:strokeColor="#27272A"
+                app:strokeColor="#D8CEBA"
                 app:strokeWidth="1dp">
 
                 <LinearLayout
@@ -133,8 +135,8 @@
                             android:id="@+id/txt_tiny_title"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="Whisper Tiny.en (77 MB)"
-                            android:textColor="#FFFFFF"
+                            android:text="Fast"
+                            android:textColor="#12332B"
                             android:textSize="15sp"
                             android:textStyle="bold" />
 
@@ -144,7 +146,7 @@
                             android:layout_height="wrap_content"
                             android:layout_alignParentEnd="true"
                             android:text="Not Downloaded"
-                            android:textColor="#71717A"
+                            android:textColor="#6B6558"
                             android:textSize="12sp" />
 
                     </RelativeLayout>
@@ -153,8 +155,8 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
-                        android:text="Fastest inference (~50ms). Lowest battery and memory consumption."
-                        android:textColor="#A1A1AA"
+                        android:text="Best for older devices or quick replies where instant response matters most."
+                        android:textColor="#475B54"
                         android:textSize="12sp" />
 
                     <ProgressBar
@@ -163,6 +165,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="6dp"
                         android:layout_marginTop="8dp"
+                        android:progressTint="#E4572E"
                         android:visibility="gone" />
 
                     <LinearLayout
@@ -177,7 +180,8 @@
                             android:layout_width="wrap_content"
                             android:layout_height="36dp"
                             android:layout_marginEnd="8dp"
-                            android:backgroundTint="#3F3F46"
+                            android:backgroundTint="#DDD4C1"
+                            android:textColor="#12332B"
                             android:text="Delete"
                             android:textSize="11sp"
                             android:paddingStart="12dp"
@@ -189,7 +193,8 @@
                             android:id="@+id/btn_action_tiny"
                             android:layout_width="wrap_content"
                             android:layout_height="36dp"
-                            android:backgroundTint="#4F46E5"
+                            android:backgroundTint="#12332B"
+                            android:textColor="#F1E9D8"
                             android:text="Download"
                             android:textSize="11sp"
                             android:paddingStart="12dp"
@@ -202,15 +207,15 @@
 
             </com.google.android.material.card.MaterialCardView>
 
-            <!-- Model Card: Base.en -->
+            <!-- Model Card: Balanced -->
             <com.google.android.material.card.MaterialCardView
                 android:id="@+id/card_model_base"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="10dp"
-                app:cardBackgroundColor="#18181B"
+                app:cardBackgroundColor="#F7F2E7"
                 app:cardCornerRadius="10dp"
-                app:strokeColor="#27272A"
+                app:strokeColor="#D8CEBA"
                 app:strokeWidth="1dp">
 
                 <LinearLayout
@@ -227,8 +232,8 @@
                             android:id="@+id/txt_base_title"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="Whisper Base.en (148 MB)"
-                            android:textColor="#FFFFFF"
+                            android:text="Balanced"
+                            android:textColor="#12332B"
                             android:textSize="15sp"
                             android:textStyle="bold" />
 
@@ -238,7 +243,7 @@
                             android:layout_height="wrap_content"
                             android:layout_alignParentEnd="true"
                             android:text="Not Downloaded"
-                            android:textColor="#71717A"
+                            android:textColor="#6B6558"
                             android:textSize="12sp" />
 
                     </RelativeLayout>
@@ -247,8 +252,8 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
-                        android:text="Recommended standard model (~120ms). High accuracy for daily voice dictation."
-                        android:textColor="#A1A1AA"
+                        android:text="Recommended for everyday typing, emails, and notes with solid accuracy."
+                        android:textColor="#475B54"
                         android:textSize="12sp" />
 
                     <ProgressBar
@@ -257,6 +262,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="6dp"
                         android:layout_marginTop="8dp"
+                        android:progressTint="#E4572E"
                         android:visibility="gone" />
 
                     <LinearLayout
@@ -271,7 +277,8 @@
                             android:layout_width="wrap_content"
                             android:layout_height="36dp"
                             android:layout_marginEnd="8dp"
-                            android:backgroundTint="#3F3F46"
+                            android:backgroundTint="#DDD4C1"
+                            android:textColor="#12332B"
                             android:text="Delete"
                             android:textSize="11sp"
                             android:paddingStart="12dp"
@@ -283,7 +290,8 @@
                             android:id="@+id/btn_action_base"
                             android:layout_width="wrap_content"
                             android:layout_height="36dp"
-                            android:backgroundTint="#4F46E5"
+                            android:backgroundTint="#12332B"
+                            android:textColor="#F1E9D8"
                             android:text="Download"
                             android:textSize="11sp"
                             android:paddingStart="12dp"
@@ -296,15 +304,15 @@
 
             </com.google.android.material.card.MaterialCardView>
 
-            <!-- Model Card: Small.en -->
+            <!-- Model Card: Precise -->
             <com.google.android.material.card.MaterialCardView
                 android:id="@+id/card_model_small"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="10dp"
-                app:cardBackgroundColor="#18181B"
+                app:cardBackgroundColor="#F7F2E7"
                 app:cardCornerRadius="10dp"
-                app:strokeColor="#27272A"
+                app:strokeColor="#D8CEBA"
                 app:strokeWidth="1dp">
 
                 <LinearLayout
@@ -321,8 +329,8 @@
                             android:id="@+id/txt_small_title"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="Whisper Small.en (487 MB)"
-                            android:textColor="#FFFFFF"
+                            android:text="Precise"
+                            android:textColor="#12332B"
                             android:textSize="15sp"
                             android:textStyle="bold" />
 
@@ -332,7 +340,7 @@
                             android:layout_height="wrap_content"
                             android:layout_alignParentEnd="true"
                             android:text="Not Downloaded"
-                            android:textColor="#71717A"
+                            android:textColor="#6B6558"
                             android:textSize="12sp" />
 
                     </RelativeLayout>
@@ -341,8 +349,8 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
-                        android:text="Highest accuracy for complex programming syntax and domain jargon."
-                        android:textColor="#A1A1AA"
+                        android:text="Best accuracy for technical terms, names, and longer sentences."
+                        android:textColor="#475B54"
                         android:textSize="12sp" />
 
                     <ProgressBar
@@ -351,6 +359,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="6dp"
                         android:layout_marginTop="8dp"
+                        android:progressTint="#E4572E"
                         android:visibility="gone" />
 
                     <LinearLayout
@@ -365,7 +374,8 @@
                             android:layout_width="wrap_content"
                             android:layout_height="36dp"
                             android:layout_marginEnd="8dp"
-                            android:backgroundTint="#3F3F46"
+                            android:backgroundTint="#DDD4C1"
+                            android:textColor="#12332B"
                             android:text="Delete"
                             android:textSize="11sp"
                             android:paddingStart="12dp"
@@ -377,7 +387,8 @@
                             android:id="@+id/btn_action_small"
                             android:layout_width="wrap_content"
                             android:layout_height="36dp"
-                            android:backgroundTint="#4F46E5"
+                            android:backgroundTint="#12332B"
+                            android:textColor="#F1E9D8"
                             android:text="Download"
                             android:textSize="11sp"
                             android:paddingStart="12dp"
@@ -390,12 +401,12 @@
 
             </com.google.android.material.card.MaterialCardView>
 
-            <!-- Section 2: Vocabulary & Dictionary -->
+            <!-- Section 2: Custom Words & Names -->
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Custom Vocabulary Prompt"
-                android:textColor="#818CF8"
+                android:text="Custom Words &amp; Names"
+                android:textColor="#12332B"
                 android:textSize="14sp"
                 android:textStyle="bold"
                 android:layout_marginTop="12dp"
@@ -405,17 +416,17 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="16dp"
-                app:boxBackgroundColor="#18181B"
-                app:boxStrokeColor="#4F46E5"
-                app:hintTextColor="#818CF8"
-                android:textColorHint="#71717A">
+                app:boxBackgroundColor="#F7F2E7"
+                app:boxStrokeColor="#12332B"
+                app:hintTextColor="#12332B"
+                android:textColorHint="#6B6558">
 
                 <com.google.android.material.textfield.TextInputEditText
                     android:id="@+id/edit_custom_vocabulary"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:hint="e.g. Kubernetes, Rust, GraphQL, Docker, VoiceKey"
-                    android:textColor="#FFFFFF"
+                    android:textColor="#12332B"
                     android:textSize="14sp"
                     android:inputType="textMultiLine"
                     android:lines="3" />
@@ -427,7 +438,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="Typing &amp; Audio Preferences"
-                android:textColor="#818CF8"
+                android:textColor="#12332B"
                 android:textSize="14sp"
                 android:textStyle="bold"
                 android:layout_marginBottom="8dp" />
@@ -437,8 +448,8 @@
                 android:id="@+id/switch_haptic"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Haptic Click Feedback"
-                android:textColor="#FFFFFF"
+                android:text="Haptic Tap Feedback"
+                android:textColor="#12332B"
                 android:textSize="14sp"
                 app:showText="false"
                 android:layout_marginBottom="8dp" />
@@ -448,8 +459,8 @@
                 android:id="@+id/switch_spoken_punctuation"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Spoken Punctuation (e.g. 'comma' -> ',')"
-                android:textColor="#FFFFFF"
+                android:text="Say Punctuation Aloud (e.g. 'comma' -> ',')"
+                android:textColor="#12332B"
                 android:textSize="14sp"
                 app:showText="false"
                 android:layout_marginBottom="8dp" />
@@ -459,8 +470,8 @@
                 android:id="@+id/switch_auto_normalize"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Normalize Whitespace &amp; Capitalization"
-                android:textColor="#FFFFFF"
+                android:text="Clean Spacing &amp; Capitalization"
+                android:textColor="#12332B"
                 android:textSize="14sp"
                 app:showText="false"
                 android:layout_marginBottom="24dp" />

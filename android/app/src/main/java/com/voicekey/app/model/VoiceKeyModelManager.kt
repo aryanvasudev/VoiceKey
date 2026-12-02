@@ -41,30 +41,30 @@ class VoiceKeyModelManager(private val context: Context) {
         val PRESETS = listOf(
             ModelPreset(
                 id = "tiny.en",
-                name = "Whisper Tiny (English)",
+                name = "Fast",
                 filename = "ggml-tiny.en.bin",
                 url = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en.bin",
                 expectedSha256 = "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f",
                 sizeBytes = 77_704_715L,
-                description = "Fastest on-device inference (~50ms) with minimal battery & memory usage."
+                description = "Best for older devices or quick replies where instant response matters most."
             ),
             ModelPreset(
                 id = "base.en",
-                name = "Whisper Base (English)",
+                name = "Balanced",
                 filename = "ggml-base.en.bin",
                 url = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin",
                 expectedSha256 = "a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002",
                 sizeBytes = 147_964_211L,
-                description = "Recommended balanced model (~120ms) with high accuracy for daily dictation."
+                description = "Recommended for everyday typing, emails, and notes with solid accuracy."
             ),
             ModelPreset(
                 id = "small.en",
-                name = "Whisper Small (English)",
+                name = "Precise",
                 filename = "ggml-small.en.bin",
                 url = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en.bin",
                 expectedSha256 = "c6138d6d58ecc8322097e0f987c32f1be8bb0a18532a3f88f734d1bbf9c41e5d",
                 sizeBytes = 487_614_201L,
-                description = "Highest accuracy for complex programming syntax and domain jargon."
+                description = "Best accuracy for technical terms, names, and longer sentences."
             )
         )
 

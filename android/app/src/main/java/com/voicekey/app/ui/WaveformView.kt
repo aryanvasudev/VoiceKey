@@ -22,12 +22,12 @@ class WaveformView @JvmOverloads constructor(
     private var isRecording = false
 
     private val activeBarPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#818CF8") // Indigo-400
+        color = Color.parseColor("#E4572E") // Brand Vermilion
         strokeCap = Paint.Cap.ROUND
     }
 
     private val idleBarPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#3F3F46") // Zinc-700
+        color = Color.parseColor("#2B5449") // Muted Forest
         strokeCap = Paint.Cap.ROUND
     }
 
