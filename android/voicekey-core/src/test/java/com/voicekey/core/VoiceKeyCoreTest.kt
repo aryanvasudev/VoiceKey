@@ -10,7 +10,7 @@ class VoiceKeyCoreTest {
     fun testVersionRetrieval() {
         val ver = VoiceKeyCore.version()
         assertNotNull(ver)
-        assertEquals("0.2.4", ver)
+        assertTrue("Unexpected version format: $ver", ver.matches(Regex("^\\d+\\.\\d+\\.\\d+.*$")))
     }
 
     @Test

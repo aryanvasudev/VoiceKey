@@ -13,6 +13,7 @@ import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.text.InputType
 import android.util.Log
 import android.view.KeyEvent
 import android.view.View
@@ -32,6 +33,7 @@ import com.voicekey.app.ui.WaveformView
 import com.voicekey.core.VoiceKeyCore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -58,6 +60,9 @@ class VoiceKeyInputMethodService : InputMethodService() {
     private val engineMutex = Mutex()
     private var voiceKeyCore: VoiceKeyCore? = null
     private var loadedModelConfigKey: String? = null
+    private var activeTranscriptionJob: Job? = null
+    @Volatile
+    private var isTranscribing = false
 
     // UI View references
     private var rootView: View? = null
@@ -110,11 +115,17 @@ class VoiceKeyInputMethodService : InputMethodService() {
         super.onStartInputView(info, restarting)
         resetUiState()
         serviceScope.launch {
-            ensureVoiceKeyEngineLoaded()
+            val loaded = ensureVoiceKeyEngineLoaded()
+            if (loaded != null && !audioRecorder.isRecording() && !isTranscribing) {
+                resetUiState()
+            }
         }
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        activeTranscriptionJob?.cancel()
+        activeTranscriptionJob = null
+        isTranscribing = false
         if (audioRecorder.isRecording()) {
             stopAudioRecording(shouldTranscribe = false)
         }
@@ -122,6 +133,9 @@ class VoiceKeyInputMethodService : InputMethodService() {
     }
 
     override fun onDestroy() {
+        activeTranscriptionJob?.cancel()
+        activeTranscriptionJob = null
+        isTranscribing = false
         if (audioRecorder.isRecording()) {
             stopAudioRecording(shouldTranscribe = false)
         }
@@ -136,6 +150,9 @@ class VoiceKeyInputMethodService : InputMethodService() {
     private fun setupListeners() {
         micButton?.setOnClickListener {
             vibrateFeedback()
+            if (isTranscribing) {
+                return@setOnClickListener
+            }
             if (audioRecorder.isRecording()) {
                 stopAudioRecording(shouldTranscribe = true)
             } else {
@@ -170,8 +187,19 @@ class VoiceKeyInputMethodService : InputMethodService() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
             != PackageManager.PERMISSION_GRANTED
         ) {
-            statusTextView?.text = getString(R.string.recording_notification_title) + ": Permission Required"
+            statusTextView?.text = "Mic permission required (tap to grant)"
+            statusTextView?.setOnClickListener {
+                val intent = Intent(this, SettingsActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                }
+                startActivity(intent)
+            }
             Log.w(TAG, "RECORD_AUDIO permission not granted.")
+            return
+        }
+
+        if (resolveCandidateModelFile() == null) {
+            resetUiState()
             return
         }
 
@@ -211,9 +239,12 @@ class VoiceKeyInputMethodService : InputMethodService() {
             return
         }
 
+        isTranscribing = true
+        micButton?.isEnabled = false
         statusTextView?.text = getString(R.string.status_transcribing)
 
-        serviceScope.launch {
+        activeTranscriptionJob?.cancel()
+        activeTranscriptionJob = serviceScope.launch {
             try {
                 val transcription = processAudioTranscription(pcmBytes)
 
@@ -221,14 +252,18 @@ class VoiceKeyInputMethodService : InputMethodService() {
                     currentInputConnection?.commitText(transcription, 1)
                     statusTextView?.text = getString(R.string.status_done)
                 } else {
-                    statusTextView?.text = getString(R.string.status_idle)
+                    statusTextView?.text = "No speech detected"
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Transcription failed", e)
                 statusTextView?.text = "Transcription failed"
             } finally {
+                isTranscribing = false
+                micButton?.isEnabled = true
                 mainHandler.postDelayed({
-                    if (!audioRecorder.isRecording()) {
+                    if (!audioRecorder.isRecording() && !isTranscribing) {
                         resetUiState()
                     }
                 }, 1500)
@@ -236,37 +271,52 @@ class VoiceKeyInputMethodService : InputMethodService() {
         }
     }
 
-    private suspend fun processAudioTranscription(pcmBytes: ByteArray): String? {
-        val core = ensureVoiceKeyEngineLoaded()
+    private suspend fun processAudioTranscription(pcmBytes: ByteArray): String? = withContext(Dispatchers.IO) {
         val prompt = preferences.customVocabulary.ifBlank { null }
-        return if (core != null) {
+        engineMutex.withLock {
+            val core = ensureVoiceKeyEngineLoadedLocked()
+            if (core == null) {
+                Log.w(TAG, "No VoiceKeyCore engine or model file loaded.")
+                return@withLock null
+            }
             withContext(Dispatchers.Default) {
                 try {
-                    val result = core.transcribePcm16(
+                    val samples = VoiceKeyCore.pcm16ToSamples(
                         pcmBytes = pcmBytes,
                         sampleRate = 16000,
-                        channels = 1,
-                        initialPrompt = prompt
+                        channels = 1
                     )
-                    result.text.trim()
+                    if (!VoiceKeyCore.checkSpeech(samples)) {
+                        Log.i(TAG, "VAD detected no speech in recorded audio.")
+                        ""
+                    } else {
+                        val result = core.transcribe(
+                            samples = samples,
+                            initialPrompt = prompt
+                        )
+                        val trimmed = result.text.trim()
+                        if (trimmed.isEmpty()) {
+                            ""
+                        } else {
+                            VoiceKeyCore.transformText(trimmed, mode = 0).trim()
+                        }
+                    }
                 } catch (e: Exception) {
                     Log.e(TAG, "Core transcribe failed: ${e.message}", e)
                     null
                 }
             }
-        } else {
-            Log.w(TAG, "No VoiceKeyCore engine or model file loaded.")
-            null
         }
     }
 
     private fun resolveCandidateModelFile(): File? {
         val activeModel = modelManager.getActiveModelFile()
-        if (activeModel != null && activeModel.exists() && activeModel.canRead() && activeModel.length() > 0) {
+        if (activeModel != null && activeModel.exists() && activeModel.canRead() && activeModel.length() >= 1_000_000L) {
             return activeModel
         }
 
         val possibleModelDirs = listOfNotNull(
+            File(filesDir, "models"),
             getExternalFilesDir(null),
             filesDir
         )
@@ -275,12 +325,14 @@ class VoiceKeyInputMethodService : InputMethodService() {
             "ggml-tiny.bin",
             "ggml-base.en.bin",
             "ggml-base.bin",
+            "ggml-small.en.bin",
+            "ggml-small.bin",
             "model.bin"
         )
         for (dir in possibleModelDirs) {
             for (name in modelNames) {
                 val candidate = File(dir, name)
-                if (candidate.exists() && candidate.canRead() && candidate.length() > 0) {
+                if (candidate.exists() && candidate.canRead() && candidate.length() >= 1_000_000L) {
                     return candidate
                 }
             }
@@ -290,36 +342,41 @@ class VoiceKeyInputMethodService : InputMethodService() {
 
     private suspend fun ensureVoiceKeyEngineLoaded(): VoiceKeyCore? = withContext(Dispatchers.IO) {
         engineMutex.withLock {
-            val modelFile = resolveCandidateModelFile() ?: return@withLock null
-            val threads = preferences.threadsCount
-            val norm = preferences.autoNormalizeEnabled
-            val punct = preferences.spokenPunctuationEnabled
-            val desiredKey = "${modelFile.absolutePath}|$threads|$norm|$punct"
+            ensureVoiceKeyEngineLoadedLocked()
+        }
+    }
 
-            if (voiceKeyCore != null && loadedModelConfigKey == desiredKey) {
-                return@withLock voiceKeyCore
-            }
+    private fun ensureVoiceKeyEngineLoadedLocked(): VoiceKeyCore? {
+        val modelFile = resolveCandidateModelFile() ?: return null
+        val threads = preferences.threadsCount
+        val norm = preferences.autoNormalizeEnabled
+        val punct = preferences.spokenPunctuationEnabled
+        val language: String? = if (modelFile.name.endsWith(".en.bin")) "en" else null
+        val desiredKey = "${modelFile.absolutePath}|$threads|$norm|$punct|$language"
 
-            try {
-                Log.i(TAG, "Initializing VoiceKeyCore with model at ${modelFile.absolutePath}")
-                voiceKeyCore?.close()
-                voiceKeyCore = null
-                loadedModelConfigKey = null
+        if (voiceKeyCore != null && loadedModelConfigKey == desiredKey) {
+            return voiceKeyCore
+        }
 
-                val created = VoiceKeyCore.create(
-                    modelPath = modelFile.absolutePath,
-                    threads = threads,
-                    language = "en",
-                    enableNormalization = norm,
-                    enableSpokenPunctuation = punct
-                )
-                voiceKeyCore = created
-                loadedModelConfigKey = desiredKey
-                created
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed initializing VoiceKeyCore with ${modelFile.absolutePath}", e)
-                null
-            }
+        return try {
+            Log.i(TAG, "Initializing VoiceKeyCore with model at ${modelFile.absolutePath}")
+            voiceKeyCore?.close()
+            voiceKeyCore = null
+            loadedModelConfigKey = null
+
+            val created = VoiceKeyCore.create(
+                modelPath = modelFile.absolutePath,
+                threads = threads,
+                language = language,
+                enableNormalization = norm,
+                enableSpokenPunctuation = punct
+            )
+            voiceKeyCore = created
+            loadedModelConfigKey = desiredKey
+            created
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed initializing VoiceKeyCore with ${modelFile.absolutePath}", e)
+            null
         }
     }
 
@@ -336,10 +393,16 @@ class VoiceKeyInputMethodService : InputMethodService() {
     private fun handleEnter() {
         val ic = currentInputConnection ?: return
         val info = currentInputEditorInfo
-        if (info != null && (info.imeOptions and EditorInfo.IME_MASK_ACTION) != EditorInfo.IME_ACTION_NONE &&
-            (info.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION) == 0
+        val action = (info?.imeOptions ?: 0) and EditorInfo.IME_MASK_ACTION
+        val isMultiLine = ((info?.inputType ?: 0) and InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0
+        val noEnterAction = ((info?.imeOptions ?: 0) and EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0
+
+        if (!isMultiLine &&
+            !noEnterAction &&
+            action != EditorInfo.IME_ACTION_NONE &&
+            action != EditorInfo.IME_ACTION_UNSPECIFIED
         ) {
-            ic.performEditorAction(info.imeOptions and EditorInfo.IME_MASK_ACTION)
+            ic.performEditorAction(action)
         } else {
             ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
             ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
@@ -360,7 +423,7 @@ class VoiceKeyInputMethodService : InputMethodService() {
     }
 
     private fun resetUiState() {
-        if (voiceKeyCore == null && modelManager.getActiveModelFile() == null) {
+        if (voiceKeyCore == null && resolveCandidateModelFile() == null) {
             statusTextView?.text = "No model found. Tap to setup"
             statusTextView?.setOnClickListener {
                 val intent = Intent(this, SettingsActivity::class.java).apply {

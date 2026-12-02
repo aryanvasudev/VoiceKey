@@ -47,5 +47,7 @@ class VoiceKeyModelManagerTest {
         val small = presets.first { it.id == "small.en" }
         assertEquals("ggml-small.en.bin", small.filename)
         assertEquals("c6138d6d58ecc8322097e0f987c32f1be8bb0a18532a3f88f734d1bbf9c41e5d", small.expectedSha256)
+        assertTrue(small.sizeBytes > 400_000_000L)
+        assertTrue(presets.all { it.url.startsWith("https://") })
     }
 }

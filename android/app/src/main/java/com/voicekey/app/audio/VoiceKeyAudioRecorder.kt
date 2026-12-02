@@ -76,7 +76,7 @@ class VoiceKeyAudioRecorder(
         val bufferSize = maxOf(minBufferSize, sampleRate * 2 / 10) // At least 100ms buffer
 
         val record = AudioRecord(
-            MediaRecorder.AudioSource.MIC,
+            MediaRecorder.AudioSource.VOICE_RECOGNITION,
             sampleRate,
             channelConfig,
             audioFormat,
@@ -106,8 +106,15 @@ class VoiceKeyAudioRecorder(
 
         try {
             record.startRecording()
+            if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                record.release()
+                throw IllegalStateException("AudioRecord did not enter RECORDSTATE_RECORDING (state=${record.recordingState})")
+            }
         } catch (e: Exception) {
-            record.release()
+            try {
+                record.release()
+            } catch (_: Exception) {
+            }
             throw e
         }
 
@@ -140,10 +147,17 @@ class VoiceKeyAudioRecorder(
                         }
                         val rms = sqrt(sumSquares / samples) / 32768.0
                         val peak = maxPeak / 32768.0f
-                        val normalizedAmp = (rms * 3.0 + peak * 0.5).coerceIn(0.0, 1.0).toFloat()
+                        val rawAmp = (rms * 3.0 + peak * 0.5).toFloat()
+                        val normalizedAmp = if (rawAmp.isFinite()) rawAmp.coerceIn(0.0f, 1.0f) else 0.0f
                         onAmplitude(normalizedAmp)
                     }
-                } else if (bytesRead < 0) {
+                } else if (bytesRead == 0) {
+                    try {
+                        Thread.sleep(5)
+                    } catch (_: InterruptedException) {
+                        break
+                    }
+                } else {
                     Log.e(TAG, "AudioRecord error code: $bytesRead")
                     break
                 }
@@ -172,12 +186,16 @@ class VoiceKeyAudioRecorder(
         }
 
         try {
-            recordingThread?.join(500)
+            recordingThread?.join(1500)
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
         }
 
-        audioRecord?.release()
+        try {
+            audioRecord?.release()
+        } catch (e: Exception) {
+            Log.e(TAG, "Error releasing AudioRecord", e)
+        }
         audioRecord = null
         recordingThread = null
 

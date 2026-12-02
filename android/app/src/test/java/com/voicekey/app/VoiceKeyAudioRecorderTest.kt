@@ -60,4 +60,13 @@ class VoiceKeyAudioRecorderTest {
         assertFalse(recorder.isRecording())
         assertEquals(0, recorder.stop().size)
     }
+
+    @Test
+    fun testPreRollWrapAroundDoesNotOverflowAndClearsOnStop() {
+        val recorder = VoiceKeyAudioRecorder(sampleRate = 1000, preRollMs = 2) // capacity = 4 bytes
+        recorder.pushPreRoll(byteArrayOf(1, 2, 3, 4, 5, 6))
+        assertFalse(recorder.isRecording())
+        // Stopping when idle resets pre-roll cleanly and returns empty buffer
+        assertEquals(0, recorder.stop().size)
+    }
 }

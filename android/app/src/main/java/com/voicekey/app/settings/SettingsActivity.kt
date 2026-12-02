@@ -32,14 +32,15 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var preferences: VoiceKeyPreferences
     private lateinit var modelManager: VoiceKeyModelManager
 
-    // Views
-    private lateinit var txtTinyStatus: TextView
-    private lateinit var btnActionTiny: Button
-    private lateinit var progressTiny: ProgressBar
+    private data class ModelCardViews(
+        val presetId: String,
+        val statusText: TextView,
+        val actionButton: Button,
+        val deleteButton: Button,
+        val progressBar: ProgressBar
+    )
 
-    private lateinit var txtBaseStatus: TextView
-    private lateinit var btnActionBase: Button
-    private lateinit var progressBase: ProgressBar
+    private lateinit var modelCards: List<ModelCardViews>
 
     private lateinit var editCustomVocabulary: EditText
     private lateinit var switchHaptic: MaterialSwitch
@@ -57,9 +58,9 @@ class SettingsActivity : AppCompatActivity() {
         modelManager = VoiceKeyModelManager(this)
 
         bindViews()
+        loadPreferences()
         setupListeners()
         refreshModelStatuses()
-        loadPreferences()
         checkAndRequestPermissions()
     }
 
@@ -77,13 +78,29 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun bindViews() {
-        txtTinyStatus = findViewById(R.id.txt_tiny_status)
-        btnActionTiny = findViewById(R.id.btn_action_tiny)
-        progressTiny = findViewById(R.id.progress_tiny)
-
-        txtBaseStatus = findViewById(R.id.txt_base_status)
-        btnActionBase = findViewById(R.id.btn_action_base)
-        progressBase = findViewById(R.id.progress_base)
+        modelCards = listOf(
+            ModelCardViews(
+                presetId = "tiny.en",
+                statusText = findViewById(R.id.txt_tiny_status),
+                actionButton = findViewById(R.id.btn_action_tiny),
+                deleteButton = findViewById(R.id.btn_delete_tiny),
+                progressBar = findViewById(R.id.progress_tiny)
+            ),
+            ModelCardViews(
+                presetId = "base.en",
+                statusText = findViewById(R.id.txt_base_status),
+                actionButton = findViewById(R.id.btn_action_base),
+                deleteButton = findViewById(R.id.btn_delete_base),
+                progressBar = findViewById(R.id.progress_base)
+            ),
+            ModelCardViews(
+                presetId = "small.en",
+                statusText = findViewById(R.id.txt_small_status),
+                actionButton = findViewById(R.id.btn_action_small),
+                deleteButton = findViewById(R.id.btn_delete_small),
+                progressBar = findViewById(R.id.progress_small)
+            )
+        )
 
         editCustomVocabulary = findViewById(R.id.edit_custom_vocabulary)
         switchHaptic = findViewById(R.id.switch_haptic)
@@ -104,14 +121,16 @@ class SettingsActivity : AppCompatActivity() {
             imm?.showInputMethodPicker()
         }
 
-        val tinyPreset = VoiceKeyModelManager.PRESETS.first { it.id == "tiny.en" }
-        btnActionTiny.setOnClickListener {
-            handleModelAction(tinyPreset, btnActionTiny, progressTiny, txtTinyStatus)
-        }
-
-        val basePreset = VoiceKeyModelManager.PRESETS.first { it.id == "base.en" }
-        btnActionBase.setOnClickListener {
-            handleModelAction(basePreset, btnActionBase, progressBase, txtBaseStatus)
+        for (card in modelCards) {
+            val preset = VoiceKeyModelManager.PRESETS.first { it.id == card.presetId }
+            card.actionButton.setOnClickListener {
+                handleModelAction(preset, card)
+            }
+            card.deleteButton.setOnClickListener {
+                modelManager.deleteModel(preset)
+                refreshModelStatuses()
+                Toast.makeText(this, "Deleted ${preset.name}", Toast.LENGTH_SHORT).show()
+            }
         }
 
         editCustomVocabulary.addTextChangedListener(object : TextWatcher {
@@ -143,48 +162,44 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun refreshModelStatuses() {
-        val tinyPreset = VoiceKeyModelManager.PRESETS.first { it.id == "tiny.en" }
-        updateCardUi(tinyPreset, btnActionTiny, progressTiny, txtTinyStatus)
-
-        val basePreset = VoiceKeyModelManager.PRESETS.first { it.id == "base.en" }
-        updateCardUi(basePreset, btnActionBase, progressBase, txtBaseStatus)
+        for (card in modelCards) {
+            val preset = VoiceKeyModelManager.PRESETS.first { it.id == card.presetId }
+            updateCardUi(preset, card)
+        }
     }
 
     private fun updateCardUi(
         preset: ModelPreset,
-        actionButton: Button,
-        progressBar: ProgressBar,
-        statusText: TextView
+        card: ModelCardViews
     ) {
         val isDownloaded = modelManager.isModelDownloaded(preset)
         val isActive = preferences.selectedModelId == preset.id && isDownloaded
 
-        progressBar.visibility = View.GONE
-        actionButton.isEnabled = true
+        card.progressBar.visibility = View.GONE
+        card.actionButton.isEnabled = true
+        card.deleteButton.visibility = if (isDownloaded) View.VISIBLE else View.GONE
 
         if (isActive) {
-            statusText.text = "Active"
-            statusText.setTextColor(Color.parseColor("#4ADE80")) // Green
-            actionButton.text = "Selected"
-            actionButton.isEnabled = false
+            card.statusText.text = "Active"
+            card.statusText.setTextColor(Color.parseColor("#4ADE80")) // Green
+            card.actionButton.text = "Selected"
+            card.actionButton.isEnabled = false
         } else if (isDownloaded) {
-            statusText.text = "Downloaded"
-            statusText.setTextColor(Color.parseColor("#A1A1AA"))
-            actionButton.text = "Activate"
-            actionButton.isEnabled = true
+            card.statusText.text = "Downloaded"
+            card.statusText.setTextColor(Color.parseColor("#A1A1AA"))
+            card.actionButton.text = "Activate"
+            card.actionButton.isEnabled = true
         } else {
-            statusText.text = "Not Downloaded"
-            statusText.setTextColor(Color.parseColor("#71717A"))
-            actionButton.text = "Download"
-            actionButton.isEnabled = true
+            card.statusText.text = "Not Downloaded"
+            card.statusText.setTextColor(Color.parseColor("#71717A"))
+            card.actionButton.text = "Download"
+            card.actionButton.isEnabled = true
         }
     }
 
     private fun handleModelAction(
         preset: ModelPreset,
-        actionButton: Button,
-        progressBar: ProgressBar,
-        statusText: TextView
+        card: ModelCardViews
     ) {
         val isDownloaded = modelManager.isModelDownloaded(preset)
         android.util.Log.i("VoiceKeySettings", "handleModelAction preset=${preset.id}, isDownloaded=$isDownloaded")
@@ -196,18 +211,18 @@ class SettingsActivity : AppCompatActivity() {
             Toast.makeText(this, "${preset.name} selected as active model", Toast.LENGTH_SHORT).show()
         } else {
             // Trigger download
-            actionButton.isEnabled = false
-            progressBar.visibility = View.VISIBLE
-            progressBar.progress = 0
-            statusText.text = "Downloading..."
-            statusText.setTextColor(Color.parseColor("#818CF8"))
+            card.actionButton.isEnabled = false
+            card.progressBar.visibility = View.VISIBLE
+            card.progressBar.progress = 0
+            card.statusText.text = "Downloading..."
+            card.statusText.setTextColor(Color.parseColor("#818CF8"))
 
             lifecycleScope.launch {
                 android.util.Log.i("VoiceKeySettings", "Starting download for ${preset.id} from ${preset.url}")
-                val result = modelManager.downloadModel(preset) { downloadedBytes, totalBytes, pct ->
+                val result = modelManager.downloadModel(preset) { _, _, pct ->
                     runOnUiThread {
-                        progressBar.progress = pct.toInt()
-                        statusText.text = "Downloading (${pct.toInt()}%)"
+                        card.progressBar.progress = pct.toInt()
+                        card.statusText.text = "Downloading (${pct.toInt()}%)"
                     }
                 }
 

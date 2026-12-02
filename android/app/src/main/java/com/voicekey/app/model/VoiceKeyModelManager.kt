@@ -104,11 +104,11 @@ class VoiceKeyModelManager(private val context: Context) {
     }
 
     /**
-     * Check if a model is downloaded and non-empty.
+     * Check if a model is downloaded and matches expected minimum size.
      */
     fun isModelDownloaded(preset: ModelPreset): Boolean {
         val file = getModelFile(preset)
-        return file.exists() && file.length() > 0
+        return file.exists() && file.length() >= preset.sizeBytes
     }
 
     /**
@@ -134,8 +134,16 @@ class VoiceKeyModelManager(private val context: Context) {
             )
         }
 
+        val modelsDir = getModelsDir()
+        val requiredBytes = preset.sizeBytes + 16_000_000L
+        if (modelsDir.usableSpace in 1 until requiredBytes) {
+            return@withContext Result.failure(
+                IllegalStateException("Insufficient storage space for ${preset.name}")
+            )
+        }
+
         val targetFile = getModelFile(preset)
-        val tempFile = File(getModelsDir(), "${preset.filename}.tmp")
+        val tempFile = File(modelsDir, "${preset.filename}.tmp")
         var activeConnection: HttpURLConnection? = null
 
         try {

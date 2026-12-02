@@ -1,3 +1,5 @@
+import java.io.File
+
 plugins {
     id("com.android.library")
     id("org.jetbrains.kotlin.android")
@@ -50,7 +52,7 @@ android {
         unitTests.all {
             it.systemProperty(
                 "jna.library.path",
-                "${rootDir}/../target/debug:${rootDir}/../target/release"
+                "${rootDir}/../target/debug${File.pathSeparator}${rootDir}/../target/release"
             )
         }
     }

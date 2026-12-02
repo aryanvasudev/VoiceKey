@@ -30,16 +30,22 @@ class VoiceKeyAudioRecordingService : Service() {
         val notification = buildForegroundNotification()
 
         if (!isForegroundActive) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(
-                    NOTIFICATION_ID,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-                )
-            } else {
-                startForeground(NOTIFICATION_ID, notification)
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(
+                        NOTIFICATION_ID,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                    )
+                } else {
+                    startForeground(NOTIFICATION_ID, notification)
+                }
+                isForegroundActive = true
+            } catch (e: Exception) {
+                android.util.Log.e("VoiceKeyService", "Failed to start foreground mic service", e)
+                stopSelf()
+                return START_NOT_STICKY
             }
-            isForegroundActive = true
         }
 
         if (action == ACTION_STOP) {
@@ -100,13 +106,17 @@ class VoiceKeyAudioRecordingService : Service() {
          */
         @JvmStatic
         fun start(context: Context) {
-            val intent = Intent(context, VoiceKeyAudioRecordingService::class.java).apply {
-                action = ACTION_START
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            try {
+                val intent = Intent(context, VoiceKeyAudioRecordingService::class.java).apply {
+                    action = ACTION_START
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("VoiceKeyService", "Unable to start foreground service: ${e.message}")
             }
         }
 
