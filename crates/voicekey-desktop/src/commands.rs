@@ -120,18 +120,16 @@ pub async fn delete_model(
 
     let mut settings = load_settings();
     if settings.active_model == model_id {
-        if let Some(fallback) = get_available_presets()
+        let next_model = get_available_presets()
             .into_iter()
             .find(|p| p.id != model_id && check_model_on_disk(&p.filename).is_some())
-        {
-            settings.active_model = fallback.id.clone();
-            let _ = persist_settings(&settings);
-            engine.update_settings(settings.clone()).await;
-            if let Some(tray) = app.try_state::<Arc<TrayController>>() {
-                tray.update_active_model(&settings.active_model);
-            }
-        } else {
-            engine.set_model(settings.active_model.clone()).await;
+            .map(|p| p.id)
+            .unwrap_or_else(|| "base.en".to_string());
+        settings.active_model = next_model.clone();
+        let _ = persist_settings(&settings);
+        engine.update_settings(settings.clone()).await;
+        if let Some(tray) = app.try_state::<Arc<TrayController>>() {
+            tray.update_active_model(&next_model);
         }
     }
     Ok(())
@@ -165,9 +163,10 @@ pub async fn save_settings_cmd(
     // 1. Update active model and settings in engine actor
     engine.update_settings(settings.clone()).await;
 
-    if !settings.llm_enabled || settings.llm_provider != "builtin" {
-        crate::llm_runtime::global_runtime().stop();
-    } else if existing.llm_model_id != settings.llm_model_id {
+    if !settings.llm_enabled
+        || settings.llm_provider != "builtin"
+        || existing.llm_model_id != settings.llm_model_id
+    {
         crate::llm_runtime::global_runtime().stop();
     }
 
@@ -421,12 +420,16 @@ pub fn hide_overlay(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn test_llm_connection(endpoint: String) -> Result<bool, String> {
+pub async fn test_llm_connection(endpoint: String, model: Option<String>) -> Result<bool, String> {
+    let model_name = model
+        .map(|m| m.trim().to_string())
+        .filter(|m| !m.is_empty())
+        .unwrap_or_else(|| get_cached_settings().llm_model);
     tokio::task::spawn_blocking(move || {
         let cfg = voicekey_core::llm::LlmConfig {
             enabled: true,
             endpoint,
-            model: "qwen2.5:0.5b".into(),
+            model: model_name,
             api_type: voicekey_core::llm::LlmApiType::OpenAiCompatible,
             timeout_ms: 1500,
             temperature: 0.1,

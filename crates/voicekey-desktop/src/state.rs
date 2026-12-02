@@ -623,7 +623,8 @@ pub fn spawn_actor_with_settings(
                                         "error",
                                         "Audio stream error",
                                     );
-                                } else if voicekey_core::audio::is_default_input_muted() == Some(true)
+                                } else if voicekey_core::audio::is_default_input_muted()
+                                    == Some(true)
                                 {
                                     emit_outcome(
                                         &outcome_tx,
@@ -837,7 +838,9 @@ pub fn spawn_actor_with_settings(
                                                 .ensure_started(&settings_clone.llm_model_id)
                                                 .await
                                             {
-                                                Ok(ep) => Some((ep, settings_clone.llm_model_id.clone())),
+                                                Ok(ep) => {
+                                                    Some((ep, settings_clone.llm_model_id.clone()))
+                                                }
                                                 Err(e) => {
                                                     warn!("Built-in AI runtime unavailable, using offline fallback: {e}");
                                                     None

@@ -97,13 +97,16 @@ pub fn is_default_input_muted() -> Option<bool> {
         CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
     };
 
-    const CLSID_MM_DEVICE_ENUMERATOR: GUID = GUID::from_u128(0xbcde0395_e52f_467c_8e3d_c4579291692e);
+    const CLSID_MM_DEVICE_ENUMERATOR: GUID =
+        GUID::from_u128(0xbcde0395_e52f_467c_8e3d_c4579291692e);
     const IID_IMM_DEVICE_ENUMERATOR: GUID = GUID::from_u128(0xa95664d2_9614_4f35_a746_de8db63617e6);
-    const IID_IAUDIO_ENDPOINT_VOLUME: GUID = GUID::from_u128(0x5cdf2c82_841e_4546_9722_0cf74078229a);
+    const IID_IAUDIO_ENDPOINT_VOLUME: GUID =
+        GUID::from_u128(0x5cdf2c82_841e_4546_9722_0cf74078229a);
 
     #[repr(C)]
     struct IUnknownVtbl {
-        query_interface: unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> i32,
+        query_interface:
+            unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> i32,
         add_ref: unsafe extern "system" fn(*mut c_void) -> u32,
         release: unsafe extern "system" fn(*mut c_void) -> u32,
     }
@@ -119,8 +122,13 @@ pub fn is_default_input_muted() -> Option<bool> {
     #[repr(C)]
     struct IMMDeviceVtbl {
         base: IUnknownVtbl,
-        activate:
-            unsafe extern "system" fn(*mut c_void, *const GUID, u32, *const c_void, *mut *mut c_void) -> i32,
+        activate: unsafe extern "system" fn(
+            *mut c_void,
+            *const GUID,
+            u32,
+            *const c_void,
+            *mut *mut c_void,
+        ) -> i32,
     }
 
     #[repr(C)]
@@ -856,7 +864,10 @@ where
         let inv_active = 1.0 / active.len() as f32;
         let mut active_energy = 0.0f32;
         for frame in data.chunks_exact(channels) {
-            let sum: f32 = active.iter().map(|&c| sanitize(f32::from_sample(frame[c]))).sum();
+            let sum: f32 = active
+                .iter()
+                .map(|&c| sanitize(f32::from_sample(frame[c])))
+                .sum();
             let avg = sum * inv_active;
             active_energy += avg * avg;
         }
@@ -864,7 +875,10 @@ where
             return data
                 .chunks_exact(channels)
                 .map(|frame| {
-                    let sum: f32 = active.iter().map(|&c| sanitize(f32::from_sample(frame[c]))).sum();
+                    let sum: f32 = active
+                        .iter()
+                        .map(|&c| sanitize(f32::from_sample(frame[c])))
+                        .sum();
                     sanitize(sum * inv_active)
                 })
                 .collect();

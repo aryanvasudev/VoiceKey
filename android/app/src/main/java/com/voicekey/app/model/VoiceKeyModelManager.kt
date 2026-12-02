@@ -128,17 +128,17 @@ class VoiceKeyModelManager(private val context: Context) {
         preset: ModelPreset,
         onProgress: (downloadedBytes: Long, totalBytes: Long, percentage: Float) -> Unit
     ): Result<File> = withContext(Dispatchers.IO) {
-        if (!activeDownloads.add(preset.id)) {
-            return@withContext Result.failure(
-                IllegalStateException("Download already in progress for ${preset.name}")
-            )
-        }
-
         val modelsDir = getModelsDir()
         val requiredBytes = preset.sizeBytes + 16_000_000L
         if (modelsDir.usableSpace in 1 until requiredBytes) {
             return@withContext Result.failure(
                 IllegalStateException("Insufficient storage space for ${preset.name}")
+            )
+        }
+
+        if (!activeDownloads.add(preset.id)) {
+            return@withContext Result.failure(
+                IllegalStateException("Download already in progress for ${preset.name}")
             )
         }
 

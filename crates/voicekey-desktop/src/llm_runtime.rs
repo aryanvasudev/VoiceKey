@@ -210,7 +210,10 @@ fn extract_zip_runtime(archive_path: &Path, dest_dir: &Path) -> Result<(), Strin
         if entry.is_dir() {
             continue;
         }
-        let Some(name) = Path::new(entry.name()).file_name().map(|n| n.to_os_string()) else {
+        let Some(name) = Path::new(entry.name())
+            .file_name()
+            .map(|n| n.to_os_string())
+        else {
             continue;
         };
         let name_str = name.to_string_lossy();
@@ -248,10 +251,7 @@ fn extract_targz_runtime(archive_path: &Path, dest_dir: &Path) -> Result<(), Str
             continue;
         };
         let name_str = name.to_string_lossy();
-        if name_str == "llama-server"
-            || name_str.contains(".so")
-            || name_str.ends_with(".dylib")
-        {
+        if name_str == "llama-server" || name_str.contains(".so") || name_str.ends_with(".dylib") {
             let out_path = dest_dir.join(&name);
             let mut out = File::create(&out_path)
                 .map_err(|e| format!("Failed to extract {name_str}: {e}"))?;
@@ -341,7 +341,10 @@ impl LlmRuntimeManager {
         let archive_ext = if asset.is_zip { "zip" } else { "tar.gz" };
         let archive_path = runtime_dir.join(format!("llama-runtime.{archive_ext}.download"));
 
-        info!("Downloading official llama-server runtime from {}", asset.url);
+        info!(
+            "Downloading official llama-server runtime from {}",
+            asset.url
+        );
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(300))
             .build()
@@ -352,7 +355,10 @@ impl LlmRuntimeManager {
             .await
             .map_err(|e| format!("Failed to download AI runtime: {e}"))?;
         if !resp.status().is_success() {
-            return Err(format!("AI runtime download failed (HTTP {})", resp.status()));
+            return Err(format!(
+                "AI runtime download failed (HTTP {})",
+                resp.status()
+            ));
         }
 
         let bytes = resp
@@ -387,7 +393,8 @@ impl LlmRuntimeManager {
         .map_err(|e| format!("Runtime extraction task failed: {e}"))??;
 
         let _ = fs::remove_file(&archive_path);
-        find_llama_server().ok_or_else(|| "llama-server binary missing after extraction.".to_string())
+        find_llama_server()
+            .ok_or_else(|| "llama-server binary missing after extraction.".to_string())
     }
 
     /// Ensure `llama-server` is running on `127.0.0.1` for the given GGUF model ID.
@@ -503,7 +510,10 @@ impl LlmRuntimeManager {
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
 
-        warn!("Timed out waiting for llama-server /health on port {}", port);
+        warn!(
+            "Timed out waiting for llama-server /health on port {}",
+            port
+        );
         self.stop();
         let msg = "Timed out starting local AI runtime.".to_string();
         self.set_status("error", Some(msg.clone()));
@@ -520,7 +530,9 @@ mod tests {
         let asset = current_platform_asset();
         assert!(asset.is_ok());
         let asset = asset.unwrap();
-        assert!(asset.url.starts_with("https://github.com/ggml-org/llama.cpp/"));
+        assert!(asset
+            .url
+            .starts_with("https://github.com/ggml-org/llama.cpp/"));
         assert_eq!(asset.sha256.len(), 64);
     }
 

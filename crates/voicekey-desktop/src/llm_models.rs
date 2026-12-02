@@ -178,7 +178,13 @@ pub fn delete_llm_model(model_id: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn emit_progress(app: &AppHandle, model_id: &str, percentage: f32, status: &str, error: Option<String>) {
+fn emit_progress(
+    app: &AppHandle,
+    model_id: &str,
+    percentage: f32,
+    status: &str,
+    error: Option<String>,
+) {
     let _ = app.emit(
         "llm_download_progress",
         LlmDownloadProgress {
@@ -192,11 +198,14 @@ fn emit_progress(app: &AppHandle, model_id: &str, percentage: f32, status: &str,
 
 /// Verify the SHA-256 digest of a file on disk.
 pub fn verify_file_sha256(path: &PathBuf, expected_hex: &str) -> Result<bool, String> {
-    let mut file = File::open(path).map_err(|e| format!("Failed to open file for verification: {e}"))?;
+    let mut file =
+        File::open(path).map_err(|e| format!("Failed to open file for verification: {e}"))?;
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 65536];
     loop {
-        let n = file.read(&mut buf).map_err(|e| format!("Read error during verification: {e}"))?;
+        let n = file
+            .read(&mut buf)
+            .map_err(|e| format!("Read error during verification: {e}"))?;
         if n == 0 {
             break;
         }
@@ -268,7 +277,10 @@ pub async fn download_llm_model(app: AppHandle, model_id: String) -> Result<Path
 
     let is_resumed = resp.status() == reqwest::StatusCode::PARTIAL_CONTENT && existing_bytes > 0;
     let total_bytes = if is_resumed {
-        existing_bytes + resp.content_length().unwrap_or(preset.size_bytes.saturating_sub(existing_bytes))
+        existing_bytes
+            + resp
+                .content_length()
+                .unwrap_or(preset.size_bytes.saturating_sub(existing_bytes))
     } else {
         existing_bytes = 0;
         resp.content_length().unwrap_or(preset.size_bytes)
@@ -303,7 +315,8 @@ pub async fn download_llm_model(app: AppHandle, model_id: String) -> Result<Path
             emit_progress(&app, &model_id, 0.0, "error", Some(msg.clone()));
             msg
         })?;
-        file.write_all(&chunk).map_err(|e| format!("Disk write error: {e}"))?;
+        file.write_all(&chunk)
+            .map_err(|e| format!("Disk write error: {e}"))?;
         downloaded += chunk.len() as u64;
 
         if last_emit.elapsed() >= Duration::from_millis(200) {
@@ -338,8 +351,12 @@ pub async fn download_llm_model(app: AppHandle, model_id: String) -> Result<Path
     if final_path.exists() {
         let _ = fs::remove_file(&final_path);
     }
-    fs::rename(&tmp_path, &final_path).map_err(|e| format!("Failed to finalize model file: {e}"))?;
-    info!("Downloaded and verified built-in AI model: {}", final_path.display());
+    fs::rename(&tmp_path, &final_path)
+        .map_err(|e| format!("Failed to finalize model file: {e}"))?;
+    info!(
+        "Downloaded and verified built-in AI model: {}",
+        final_path.display()
+    );
     emit_progress(&app, &model_id, 100.0, "complete", None);
 
     Ok(final_path)

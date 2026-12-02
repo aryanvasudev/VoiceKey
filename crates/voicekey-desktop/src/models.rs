@@ -80,7 +80,9 @@ pub fn get_available_presets() -> Vec<ModelPreset> {
             expected_sha256: "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f"
                 .into(),
             size_bytes: 77_704_715,
-            description: "Best for older computers or quick replies where instant response matters most.".into(),
+            description:
+                "Best for older computers or quick replies where instant response matters most."
+                    .into(),
         },
         ModelPreset {
             id: "base.en".into(),
@@ -103,8 +105,7 @@ pub fn get_available_presets() -> Vec<ModelPreset> {
             expected_sha256: "c6138d6d58ecc8322097e0f987c32f1be8bb0a18532a3f88f734d1bbf9c41e5d"
                 .into(),
             size_bytes: 487_614_201,
-            description:
-                "Best accuracy for specialized terms, names, and longer sentences.".into(),
+            description: "Best accuracy for specialized terms, names, and longer sentences.".into(),
         },
     ]
 }
@@ -193,7 +194,8 @@ pub fn recommend_model() -> RecommendedModelDto {
     let (model_id, reason) = if threads >= 4 && (threads >= 8 && has_avx2 || threads >= 4) {
         (
             "base.en".into(),
-            "Balanced is recommended for your computer for quick, accurate everyday dictation.".into(),
+            "Balanced is recommended for your computer for quick, accurate everyday dictation."
+                .into(),
         )
     } else {
         (

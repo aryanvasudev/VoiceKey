@@ -2201,7 +2201,8 @@
       btn.textContent = "Checking...";
       setLlmStatus("", "Checking connection...");
       try {
-        const ok = await invoke("test_llm_connection", { endpoint });
+        const customModel = document.getElementById("input-llm-custom-model").value.trim() || null;
+        const ok = await invoke("test_llm_connection", { endpoint, model: customModel });
         if (ok) {
           setLlmStatus("ok", "Connected.");
         } else {

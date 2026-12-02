@@ -96,25 +96,13 @@ fn synthesize_cue_wav(cue: SoundCue) -> Vec<u8> {
     // Overlapping notes slightly creates a smooth, natural marimba/chime feel.
     let notes: &[(f32, f32, f32, f32)] = match cue {
         // Warm ascending fifth (D5 -> A5): crisp, subtle "mic on" cue
-        SoundCue::Start => &[
-            (587.33, 55.0, 0.0, 0.24),
-            (880.00, 75.0, 38.0, 0.26),
-        ],
+        SoundCue::Start => &[(587.33, 55.0, 0.0, 0.24), (880.00, 75.0, 38.0, 0.26)],
         // Matching descending fifth (A5 -> D5): gentle "mic off" cue
-        SoundCue::Stop => &[
-            (880.00, 50.0, 0.0, 0.20),
-            (587.33, 75.0, 35.0, 0.22),
-        ],
+        SoundCue::Stop => &[(880.00, 50.0, 0.0, 0.20), (587.33, 75.0, 35.0, 0.22)],
         // Soft high confirmation (G5 -> C6): subtle "pasted" cue
-        SoundCue::Complete => &[
-            (783.99, 50.0, 0.0, 0.16),
-            (1046.50, 95.0, 35.0, 0.18),
-        ],
+        SoundCue::Complete => &[(783.99, 50.0, 0.0, 0.16), (1046.50, 95.0, 35.0, 0.18)],
         // Muted low descending interval (E4 -> C4): non-jarring error cue
-        SoundCue::Error => &[
-            (329.63, 75.0, 0.0, 0.24),
-            (261.63, 110.0, 55.0, 0.24),
-        ],
+        SoundCue::Error => &[(329.63, 75.0, 0.0, 0.24), (261.63, 110.0, 55.0, 0.24)],
     };
 
     let total_ms = notes
@@ -206,8 +194,10 @@ mod tests {
             assert_eq!(&wav[36..40], b"data");
 
             let samples: Vec<i16> = wav[44..]
-                .chunks_exact(2)
-                .map(|c| i16::from_le_bytes([c[0], c[1]]))
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&c| i16::from_le_bytes(c))
                 .collect();
             assert!(!samples.is_empty());
             // Start and end at zero so playback never clicks.
