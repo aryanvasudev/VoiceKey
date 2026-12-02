@@ -121,6 +121,9 @@ enum Commands {
     /// Stop VoiceKey dictation recording and trigger transcription
     Stop,
 
+    /// Cancel an active VoiceKey dictation recording without transcribing
+    Cancel,
+
     /// Query the current VoiceKey daemon status
     Status,
 
@@ -230,6 +233,7 @@ fn main() -> Result<()> {
         Commands::Toggle => handle_ipc(IpcCommand::Toggle)?,
         Commands::Start => handle_ipc(IpcCommand::Start)?,
         Commands::Stop => handle_ipc(IpcCommand::Stop)?,
+        Commands::Cancel => handle_ipc(IpcCommand::Cancel)?,
         Commands::Status => handle_ipc(IpcCommand::Status)?,
         Commands::Paste {
             text,

@@ -231,16 +231,20 @@ impl HttpLlmClient {
 impl LlmClient for HttpLlmClient {
     fn is_available(&self) -> bool {
         let base = self.normalized_base_url();
-        let test_url = match self.config.api_type {
-            LlmApiType::OpenAiCompatible => format!("{}/v1/models", base),
-            LlmApiType::OllamaNative => format!("{}/api/tags", base),
+        let candidates: Vec<String> = match self.config.api_type {
+            LlmApiType::OpenAiCompatible => {
+                vec![format!("{}/v1/models", base), format!("{}/api/tags", base)]
+            }
+            LlmApiType::OllamaNative => vec![format!("{}/api/tags", base)],
         };
 
-        self.agent
-            .get(&test_url)
-            .call()
-            .map(|resp| resp.status() == 200)
-            .unwrap_or(false)
+        candidates.iter().any(|url| {
+            self.agent
+                .get(url)
+                .call()
+                .map(|resp| resp.status() == 200)
+                .unwrap_or(false)
+        })
     }
 
     fn transform(&self, prompt: &str, system_prompt: &str) -> Result<String> {

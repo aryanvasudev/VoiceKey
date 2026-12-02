@@ -46,6 +46,16 @@ pub const KNOWN_TERMINAL_CLASSES: &[&str] = &[
     "dev.warp.warp",
     "tabby",
     "hyper",
+    "kgx",
+    "org.gnome.console",
+    "qterminal",
+    "lxqt-terminal",
+    "deepin-terminal",
+    "contour",
+    "org.contourterminal.contour",
+    "cool-retro-term",
+    "zutty",
+    "wezterm-mux-server",
     "windowsterminal",
     "wt",
     "mintty",
@@ -138,6 +148,45 @@ pub(crate) fn parse_x11_window_classes(raw: &str) -> bool {
     raw.split([',', '\n', '\r']).any(is_terminal_identifier)
 }
 
+/// Check whether a specific Windows HWND belongs to a known terminal emulator.
+#[cfg(target_os = "windows")]
+pub(crate) fn is_hwnd_terminal(hwnd_raw: isize) -> bool {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+
+    if hwnd_raw == 0 {
+        return false;
+    }
+    unsafe {
+        let hwnd = hwnd_raw as windows_sys::Win32::Foundation::HWND;
+        let mut pid: u32 = 0;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid > 0 {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if !handle.is_null() {
+                let mut buf = [0u16; 1024];
+                let mut size = buf.len() as u32;
+                let success = QueryFullProcessImageNameW(
+                    handle,
+                    0 as PROCESS_NAME_FORMAT,
+                    buf.as_mut_ptr(),
+                    &mut size,
+                );
+                CloseHandle(handle);
+                if success != 0 && size > 0 {
+                    let path = String::from_utf16_lossy(&buf[..size as usize]);
+                    return is_terminal_identifier(&path);
+                }
+            }
+        }
+    }
+    false
+}
+
 /// Check whether the currently focused window is a terminal emulator.
 ///
 /// When active, text pasting should use `Ctrl+Shift+V` instead of standard `Ctrl+V`.
@@ -193,42 +242,16 @@ pub fn is_active_window_terminal() -> bool {
 
     #[cfg(target_os = "windows")]
     {
-        // On Windows, query active foreground window executable basename
-        use windows_sys::Win32::Foundation::CloseHandle;
-        use windows_sys::Win32::System::Threading::{
-            OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT,
-            PROCESS_QUERY_LIMITED_INFORMATION,
-        };
-        use windows_sys::Win32::UI::WindowsAndMessaging::{
-            GetForegroundWindow, GetWindowThreadProcessId,
-        };
-        unsafe {
-            let hwnd = GetForegroundWindow();
-            if !hwnd.is_null() {
-                let mut pid: u32 = 0;
-                GetWindowThreadProcessId(hwnd, &mut pid);
-                if pid > 0 {
-                    let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-                    if !handle.is_null() {
-                        let mut buf = [0u16; 1024];
-                        let mut size = buf.len() as u32;
-                        let success = QueryFullProcessImageNameW(
-                            handle,
-                            0 as PROCESS_NAME_FORMAT,
-                            buf.as_mut_ptr(),
-                            &mut size,
-                        );
-                        CloseHandle(handle);
-                        if success != 0 && size > 0 {
-                            let path = String::from_utf16_lossy(&buf[..size as usize]);
-                            return is_terminal_identifier(&path);
-                        }
-                    }
-                }
-            }
+        use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+        let target = crate::input::injector::KeyInjector::target_window_or_foreground();
+        if target != 0 {
+            return is_hwnd_terminal(target);
         }
+        let hwnd = unsafe { GetForegroundWindow() };
+        is_hwnd_terminal(hwnd as isize)
     }
 
+    #[cfg(not(target_os = "windows"))]
     false
 }
 

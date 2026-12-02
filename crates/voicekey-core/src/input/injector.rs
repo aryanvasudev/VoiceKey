@@ -225,34 +225,87 @@ impl KeyInjector {
     }
 
     /// Eagerly remember the active foreground window handle on Windows prior to recording/overlay.
+    /// Ignores VoiceKey's own windows so clicking or showing the overlay never clobbers the paste target.
     pub fn remember_active_window() {
         #[cfg(target_os = "windows")]
         {
-            use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
-            let hwnd = unsafe { GetForegroundWindow() };
-            if !hwnd.is_null() {
-                LAST_TARGET_WINDOW.store(hwnd as isize, std::sync::atomic::Ordering::SeqCst);
+            use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+            use windows_sys::Win32::UI::WindowsAndMessaging::{
+                GetForegroundWindow, GetWindowThreadProcessId,
+            };
+            unsafe {
+                let hwnd = GetForegroundWindow();
+                if !hwnd.is_null() {
+                    let mut pid: u32 = 0;
+                    GetWindowThreadProcessId(hwnd, &mut pid);
+                    if pid != GetCurrentProcessId() {
+                        LAST_TARGET_WINDOW
+                            .store(hwnd as isize, std::sync::atomic::Ordering::SeqCst);
+                    }
+                }
             }
         }
+    }
+
+    /// Return the remembered Windows target HWND if still valid, or the current foreground HWND.
+    #[cfg(target_os = "windows")]
+    pub(crate) fn target_window_or_foreground() -> isize {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, IsWindow};
+        let target = LAST_TARGET_WINDOW.load(std::sync::atomic::Ordering::SeqCst);
+        if target != 0 && unsafe { IsWindow(target as _) } != 0 {
+            return target;
+        }
+        unsafe { GetForegroundWindow() as isize }
     }
 
     /// Restore keyboard focus to the target window prior to paste injection.
     pub fn restore_active_window() {
         #[cfg(target_os = "windows")]
         {
+            use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
             use windows_sys::Win32::UI::WindowsAndMessaging::{
-                GetForegroundWindow, SetForegroundWindow,
+                BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, IsIconic,
+                IsWindow, SetForegroundWindow, ShowWindow, SW_RESTORE,
             };
             let target = LAST_TARGET_WINDOW.load(std::sync::atomic::Ordering::SeqCst);
-            if target != 0 {
-                let cur = unsafe { GetForegroundWindow() };
-                if cur as isize != target {
-                    unsafe {
-                        SetForegroundWindow(target as _);
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(60));
+            if target == 0 || unsafe { IsWindow(target as _) } == 0 {
+                return;
+            }
+            let cur = unsafe { GetForegroundWindow() };
+            if cur as isize == target {
+                return;
+            }
+            unsafe {
+                if IsIconic(target as _) != 0 {
+                    ShowWindow(target as _, SW_RESTORE);
+                }
+                let target_thread = GetWindowThreadProcessId(target as _, std::ptr::null_mut());
+                let cur_fg_thread = if !cur.is_null() {
+                    GetWindowThreadProcessId(cur, std::ptr::null_mut())
+                } else {
+                    0
+                };
+                let self_thread = GetCurrentThreadId();
+
+                let attached_self = target_thread != 0
+                    && target_thread != self_thread
+                    && AttachThreadInput(self_thread, target_thread, 1) != 0;
+                let attached_fg = cur_fg_thread != 0
+                    && cur_fg_thread != target_thread
+                    && cur_fg_thread != self_thread
+                    && AttachThreadInput(cur_fg_thread, target_thread, 1) != 0;
+
+                BringWindowToTop(target as _);
+                SetForegroundWindow(target as _);
+
+                if attached_fg {
+                    AttachThreadInput(cur_fg_thread, target_thread, 0);
+                }
+                if attached_self {
+                    AttachThreadInput(self_thread, target_thread, 0);
                 }
             }
+            std::thread::sleep(std::time::Duration::from_millis(60));
         }
     }
 
@@ -280,78 +333,140 @@ impl KeyInjector {
     }
 
     #[cfg(target_os = "windows")]
+    fn send_inputs(
+        inputs: &[windows_sys::Win32::UI::Input::KeyboardAndMouse::INPUT],
+        step: &str,
+    ) -> Result<(), CoreError> {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT};
+        let sent = unsafe {
+            SendInput(
+                inputs.len() as u32,
+                inputs.as_ptr(),
+                std::mem::size_of::<INPUT>() as i32,
+            )
+        };
+        if sent != inputs.len() as u32 {
+            return Err(CoreError::Input(format!(
+                "Win32 SendInput failed during {step} (sent {sent}/{} events; target window may be elevated)",
+                inputs.len()
+            )));
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "windows")]
     fn inject_windows_sendinput(is_terminal: bool) -> Result<(), CoreError> {
         use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-            GetAsyncKeyState, SendInput, INPUT, KEYEVENTF_KEYUP, VK_CONTROL, VK_LCONTROL, VK_LMENU,
-            VK_LSHIFT, VK_LWIN, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT,
+            GetAsyncKeyState, KEYEVENTF_KEYUP, VK_CONTROL, VK_F9, VK_LCONTROL, VK_LMENU, VK_LSHIFT,
+            VK_LWIN, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_SPACE,
         };
         const VK_V_CODE: u16 = 0x56;
 
+        struct ModifierReleaseGuard {
+            keys: Vec<u16>,
+            armed: bool,
+        }
+        impl Drop for ModifierReleaseGuard {
+            fn drop(&mut self) {
+                if !self.armed || self.keys.is_empty() {
+                    return;
+                }
+                let releases: Vec<_> = self
+                    .keys
+                    .iter()
+                    .rev()
+                    .map(|&vk| KeyInjector::make_key_input(vk, KEYEVENTF_KEYUP))
+                    .collect();
+                let _ = KeyInjector::send_inputs(&releases, "modifier cleanup");
+            }
+        }
+
         Self::restore_active_window();
 
-        unsafe {
-            // 1. Release any physically held hotkey modifiers so injected keystroke is seen cleanly
-            let mut released_any = false;
-            for mod_vk in [
-                VK_LSHIFT,
-                VK_RSHIFT,
-                VK_LMENU,
-                VK_RMENU,
-                VK_LWIN,
-                VK_RWIN,
-                VK_LCONTROL,
-                VK_RCONTROL,
-            ] {
-                if (GetAsyncKeyState(mod_vk as i32) as u16 & 0x8000) != 0 {
-                    let release = [Self::make_key_input(mod_vk, KEYEVENTF_KEYUP)];
-                    SendInput(1, release.as_ptr(), std::mem::size_of::<INPUT>() as i32);
-                    released_any = true;
-                }
+        // 1. Wait briefly for user to release stop-hotkey keys so physical key-up doesn't race Ctrl+V.
+        let tracked_keys = [
+            VK_LSHIFT,
+            VK_RSHIFT,
+            VK_LMENU,
+            VK_RMENU,
+            VK_LWIN,
+            VK_RWIN,
+            VK_LCONTROL,
+            VK_RCONTROL,
+            VK_SPACE,
+            VK_F9,
+        ];
+        let wait_deadline = std::time::Instant::now() + std::time::Duration::from_millis(160);
+        while std::time::Instant::now() < wait_deadline {
+            let any_down = tracked_keys
+                .iter()
+                .any(|&vk| unsafe { (GetAsyncKeyState(vk as i32) as u16 & 0x8000) != 0 });
+            if !any_down {
+                break;
             }
-            if released_any {
-                std::thread::sleep(std::time::Duration::from_millis(15));
-            }
-
-            // 2. Press Ctrl (and Shift if terminal) down
-            let mut mod_down = vec![Self::make_key_input(VK_CONTROL, 0)];
-            if is_terminal {
-                mod_down.push(Self::make_key_input(VK_SHIFT, 0));
-            }
-            let sent_mod_down = SendInput(
-                mod_down.len() as u32,
-                mod_down.as_ptr(),
-                std::mem::size_of::<INPUT>() as i32,
-            );
-            if sent_mod_down != mod_down.len() as u32 {
-                return Err(CoreError::Input(
-                    "Win32 SendInput failed to inject modifier keystrokes (possibly UIPI elevation restriction)"
-                        .into(),
-                ));
-            }
-            std::thread::sleep(std::time::Duration::from_millis(20));
-
-            // 3. Press V down
-            let v_down = [Self::make_key_input(VK_V_CODE, 0)];
-            SendInput(1, v_down.as_ptr(), std::mem::size_of::<INPUT>() as i32);
-            std::thread::sleep(std::time::Duration::from_millis(25));
-
-            // 4. Release V
-            let v_up = [Self::make_key_input(VK_V_CODE, KEYEVENTF_KEYUP)];
-            SendInput(1, v_up.as_ptr(), std::mem::size_of::<INPUT>() as i32);
-            std::thread::sleep(std::time::Duration::from_millis(20));
-
-            // 5. Release Ctrl (and Shift if terminal)
-            let mut mod_up = vec![Self::make_key_input(VK_CONTROL, KEYEVENTF_KEYUP)];
-            if is_terminal {
-                mod_up.push(Self::make_key_input(VK_SHIFT, KEYEVENTF_KEYUP));
-            }
-            SendInput(
-                mod_up.len() as u32,
-                mod_up.as_ptr(),
-                std::mem::size_of::<INPUT>() as i32,
-            );
             std::thread::sleep(std::time::Duration::from_millis(15));
         }
+
+        // Release any still-held modifiers cleanly prior to injecting the paste chord.
+        let mut released_any = false;
+        for mod_vk in [
+            VK_LSHIFT,
+            VK_RSHIFT,
+            VK_LMENU,
+            VK_RMENU,
+            VK_LWIN,
+            VK_RWIN,
+            VK_LCONTROL,
+            VK_RCONTROL,
+        ] {
+            if unsafe { (GetAsyncKeyState(mod_vk as i32) as u16 & 0x8000) != 0 } {
+                let release = [Self::make_key_input(mod_vk, KEYEVENTF_KEYUP)];
+                let _ = Self::send_inputs(&release, "release held modifier");
+                released_any = true;
+            }
+        }
+        if released_any {
+            std::thread::sleep(std::time::Duration::from_millis(15));
+        }
+
+        // 2. Press Ctrl (and Shift if terminal) down with RAII release protection.
+        let mut held_mods = vec![VK_CONTROL];
+        if is_terminal {
+            held_mods.push(VK_SHIFT);
+        }
+        let mut guard = ModifierReleaseGuard {
+            keys: held_mods.clone(),
+            armed: false,
+        };
+
+        let mod_down: Vec<_> = held_mods
+            .iter()
+            .map(|&vk| Self::make_key_input(vk, 0))
+            .collect();
+        Self::send_inputs(&mod_down, "modifier keydown")?;
+        guard.armed = true;
+        std::thread::sleep(std::time::Duration::from_millis(20));
+
+        // 3. Press V down
+        Self::send_inputs(&[Self::make_key_input(VK_V_CODE, 0)], "V keydown")?;
+        std::thread::sleep(std::time::Duration::from_millis(25));
+
+        // 4. Release V
+        Self::send_inputs(
+            &[Self::make_key_input(VK_V_CODE, KEYEVENTF_KEYUP)],
+            "V keyup",
+        )?;
+        std::thread::sleep(std::time::Duration::from_millis(20));
+
+        // 5. Release Ctrl (and Shift if terminal)
+        let mod_up: Vec<_> = held_mods
+            .iter()
+            .rev()
+            .map(|&vk| Self::make_key_input(vk, KEYEVENTF_KEYUP))
+            .collect();
+        Self::send_inputs(&mod_up, "modifier keyup")?;
+        guard.armed = false;
+        std::thread::sleep(std::time::Duration::from_millis(15));
 
         Ok(())
     }

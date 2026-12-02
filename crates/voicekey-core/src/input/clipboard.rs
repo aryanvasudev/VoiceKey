@@ -26,47 +26,65 @@ pub struct ClipboardManager;
 impl ClipboardManager {
     #[cfg(not(target_os = "android"))]
     fn get_arboard_text() -> Result<String, CoreError> {
-        let mut guard = PERSISTENT_CLIPBOARD
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
-        if guard.is_none() {
-            *guard = Clipboard::new().ok();
-        }
-        if let Some(ref mut cb) = *guard {
-            match cb.get_text() {
-                Ok(text) => return Ok(text),
-                Err(e) => {
-                    // Drop potentially stale X11/OS clipboard handle so next attempt recreates it
-                    *guard = None;
-                    return Err(CoreError::Clipboard(format!(
-                        "Failed to read clipboard via arboard: {e}"
-                    )));
+        let mut last_err = None;
+        for attempt in 0..4 {
+            let mut guard = PERSISTENT_CLIPBOARD
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            if guard.is_none() {
+                *guard = Clipboard::new().ok();
+            }
+            if let Some(ref mut cb) = *guard {
+                match cb.get_text() {
+                    Ok(text) => return Ok(text),
+                    Err(e) => {
+                        // Drop potentially stale X11/Win32 clipboard handle so next attempt recreates it
+                        *guard = None;
+                        last_err = Some(format!("Failed to read clipboard via arboard: {e}"));
+                    }
                 }
+            } else {
+                last_err = Some("Clipboard backend unavailable".into());
+            }
+            drop(guard);
+            if attempt < 3 {
+                thread::sleep(Duration::from_millis(15));
             }
         }
-        Err(CoreError::Clipboard("Clipboard backend unavailable".into()))
+        Err(CoreError::Clipboard(
+            last_err.unwrap_or_else(|| "Clipboard backend unavailable".into()),
+        ))
     }
 
     #[cfg(not(target_os = "android"))]
     fn set_arboard_text(text: &str) -> Result<(), CoreError> {
-        let mut guard = PERSISTENT_CLIPBOARD
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
-        if guard.is_none() {
-            *guard = Clipboard::new().ok();
-        }
-        if let Some(ref mut cb) = *guard {
-            match cb.set_text(text) {
-                Ok(()) => return Ok(()),
-                Err(e) => {
-                    *guard = None;
-                    return Err(CoreError::Clipboard(format!(
-                        "Failed to write clipboard via arboard: {e}"
-                    )));
+        let mut last_err = None;
+        for attempt in 0..4 {
+            let mut guard = PERSISTENT_CLIPBOARD
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            if guard.is_none() {
+                *guard = Clipboard::new().ok();
+            }
+            if let Some(ref mut cb) = *guard {
+                match cb.set_text(text) {
+                    Ok(()) => return Ok(()),
+                    Err(e) => {
+                        *guard = None;
+                        last_err = Some(format!("Failed to write clipboard via arboard: {e}"));
+                    }
                 }
+            } else {
+                last_err = Some("Clipboard backend unavailable".into());
+            }
+            drop(guard);
+            if attempt < 3 {
+                thread::sleep(Duration::from_millis(15));
             }
         }
-        Err(CoreError::Clipboard("Clipboard backend unavailable".into()))
+        Err(CoreError::Clipboard(
+            last_err.unwrap_or_else(|| "Clipboard backend unavailable".into()),
+        ))
     }
 
     #[cfg(target_os = "linux")]
