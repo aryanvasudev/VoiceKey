@@ -74,6 +74,7 @@ fn main() {
             crate::commands::cancel_llm_download,
             crate::commands::delete_llm_model,
             crate::commands::get_llm_runtime_status,
+            crate::commands::get_app_version,
         ])
         .plugin(tauri_plugin_single_instance::init(
             move |app, argv, _cwd| {

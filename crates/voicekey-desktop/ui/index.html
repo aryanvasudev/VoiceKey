@@ -1,53 +1,41 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>VoiceKey</title>
   <style>
+    @font-face {
+      font-family: "Manrope";
+      src: url("./fonts/manrope-500.woff2") format("woff2");
+      font-weight: 500;
+      font-style: normal;
+      font-display: swap;
+    }
+
+    @font-face {
+      font-family: "Manrope";
+      src: url("./fonts/manrope-700.woff2") format("woff2");
+      font-weight: 700;
+      font-style: normal;
+      font-display: swap;
+    }
+
     :root {
-      --bg-ground: #0c0e13;
-      --bg-sidebar: #11141c;
-      --bg-surface: #161a24;
-      --bg-elevated: #1c212e;
-      --bg-hover: #232939;
-
-      --border-subtle: rgba(255, 255, 255, 0.08);
-      --border-default: rgba(255, 255, 255, 0.13);
-      --border-strong: rgba(255, 255, 255, 0.22);
-
-      --text-primary: #f3f5f9;
-      --text-secondary: #c5ccd8;
-      --text-muted: #919bae;
-
-      --accent: #2563eb;
-      --accent-hover: #1d4ed8;
-      --accent-text: #60a5fa;
-      --accent-tint: rgba(37, 99, 235, 0.14);
-      --accent-border: rgba(59, 130, 246, 0.36);
-
-      --success: #10b981;
-      --success-text: #34d399;
-      --success-tint: rgba(16, 185, 129, 0.12);
-      --success-border: rgba(16, 185, 129, 0.30);
-
-      --warning: #f59e0b;
-      --warning-text: #fbbf24;
-      --warning-tint: rgba(245, 158, 11, 0.10);
-      --warning-border: rgba(245, 158, 11, 0.30);
-
-      --danger: #ef4444;
-      --danger-text: #f87171;
-      --danger-tint: rgba(239, 68, 68, 0.12);
-      --danger-border: rgba(239, 68, 68, 0.30);
-
-      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-
-      --radius-sm: 6px;
-      --radius-md: 8px;
-      --radius-lg: 10px;
-      --ease-fast: 150ms cubic-bezier(0.22, 1, 0.36, 1);
+      --bg-oat: #E9E1CF;
+      --bg-ivory: #F7F2E7;
+      --bg-ivory-hover: #EFE8D8;
+      --bg-oat-deep: #DFD5BF;
+      --ink-forest: #12332B;
+      --ink-forest-soft: #214B40;
+      --ink-muted: #53665F;
+      --ink-cream: #F1E9D8;
+      --accent-vermilion: #E4572E;
+      --accent-vermilion-hover: #CC4923;
+      --accent-sage: #2E7D5B;
+      --border-sand: #D2C8B2;
+      --border-strong: #BFB39A;
+      --font-sans: "Manrope", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     }
 
     * {
@@ -59,559 +47,493 @@
     html, body {
       width: 100%;
       height: 100%;
-      margin: 0;
-      padding: 0;
       background: transparent;
-      color: var(--text-primary);
       font-family: var(--font-sans);
+      color: var(--ink-forest);
       overflow: hidden;
       user-select: none;
-      caret-color: var(--accent-text);
       -webkit-font-smoothing: antialiased;
+      font-size: 14px;
+      line-height: 1.45;
     }
 
-    ::selection {
-      background: rgba(59, 130, 246, 0.35);
-      color: #ffffff;
+    button, input, select {
+      font-family: inherit;
     }
 
-    /* Custom Scrollbars */
-    ::-webkit-scrollbar {
-      width: 8px;
-      height: 8px;
-    }
-    ::-webkit-scrollbar-track {
-      background: transparent;
-    }
-    ::-webkit-scrollbar-thumb {
-      background: rgba(255, 255, 255, 0.14);
-      border-radius: 9999px;
-      border: 2px solid transparent;
-      background-clip: content-box;
-    }
-    ::-webkit-scrollbar-thumb:hover {
-      background: rgba(255, 255, 255, 0.24);
-      border: 2px solid transparent;
-      background-clip: content-box;
-    }
-
-    :focus-visible {
-      outline: 2px solid var(--accent-text);
+    button:focus-visible,
+    input:focus-visible,
+    select:focus-visible,
+    summary:focus-visible {
+      outline: 2px solid var(--accent-vermilion);
       outline-offset: 2px;
     }
 
     /* ============================================================
-       1. FLOATING OVERLAY CAPSULE (#overlay)
-       Zero outer padding, zero blur halo, capsule only.
+       1. FLOATING OVERLAY PILL (#overlay) - 312 x 44
        ============================================================ */
     #overlay-container {
-      display: flex;
-      align-items: center;
-      justify-content: center;
       width: 100%;
       height: 100%;
+      display: none;
+      align-items: center;
+      justify-content: center;
       padding: 0;
-      margin: 0;
       background: transparent;
-      overflow: hidden;
     }
 
     .pill-card {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
       width: 312px;
       height: 44px;
-      padding: 8px 14px;
-      background: #101218;
-      border: 1px solid rgba(255, 255, 255, 0.15);
-      border-radius: 9999px;
+      background: var(--ink-forest);
+      border: 1px solid rgba(241, 233, 216, 0.22);
+      border-radius: 999px;
+      display: flex;
+      align-items: center;
+      padding: 0 8px 0 10px;
+      gap: 9px;
       cursor: grab;
-      user-select: none;
-      transition: border-color var(--ease-fast), background-color var(--ease-fast);
+      transition: border-color 160ms ease, background-color 160ms ease;
     }
-    .pill-card:hover {
-      border-color: rgba(255, 255, 255, 0.25);
-    }
+
     .pill-card:active {
       cursor: grabbing;
     }
 
-    .drag-grip {
+    .pill-card.state-recording {
+      border-color: rgba(228, 87, 46, 0.65);
+    }
+
+    .pill-card.state-error {
+      border-color: rgba(228, 87, 46, 0.85);
+    }
+
+    .pill-mark {
+      width: 22px;
+      height: 22px;
+      flex-shrink: 0;
       display: flex;
       align-items: center;
       justify-content: center;
-      width: 16px;
-      height: 24px;
-      color: rgba(255, 255, 255, 0.36);
-      cursor: grab;
-      transition: color var(--ease-fast);
-      flex-shrink: 0;
-    }
-    .drag-grip:hover {
-      color: rgba(255, 255, 255, 0.85);
+      pointer-events: none;
     }
 
     .status-dot {
       width: 8px;
       height: 8px;
       border-radius: 50%;
-      background: var(--success);
-      border: 2px solid rgba(16, 185, 129, 0.35);
-      transition: background-color 0.2s ease, border-color 0.2s ease, transform 0.2s ease;
+      background: var(--ink-cream);
+      opacity: 0.55;
       flex-shrink: 0;
-    }
-    .status-dot.recording {
-      background: #f43f5e;
-      border-color: rgba(244, 63, 94, 0.42);
-      animation: pulse-recording 1.2s infinite ease-in-out;
-    }
-    .status-dot.transcribing {
-      background: var(--warning);
-      border-color: rgba(245, 158, 11, 0.42);
-      animation: pulse-transcribing 0.8s infinite alternate;
-    }
-    .status-dot.pasting {
-      background: var(--success);
-      border-color: rgba(16, 185, 129, 0.5);
-    }
-    .status-dot.error {
-      background: var(--danger);
-      border-color: rgba(239, 68, 68, 0.5);
+      transition: background-color 150ms ease, opacity 150ms ease, transform 150ms ease;
     }
 
-    @keyframes pulse-recording {
-      0% { transform: scale(0.92); opacity: 0.82; }
-      50% { transform: scale(1.22); opacity: 1; }
-      100% { transform: scale(0.92); opacity: 0.82; }
+    .status-dot.recording {
+      background: var(--accent-vermilion);
+      opacity: 1;
+      box-shadow: 0 0 0 3px rgba(228, 87, 46, 0.28);
+      animation: pill-pulse 1.3s ease-in-out infinite;
     }
-    @keyframes pulse-transcribing {
-      0% { transform: scale(0.95); opacity: 0.72; }
-      100% { transform: scale(1.22); opacity: 1; }
+
+    .status-dot.transcribing {
+      background: #E9C46A;
+      opacity: 1;
+    }
+
+    .status-dot.pasting {
+      background: #72C49A;
+      opacity: 1;
+    }
+
+    .status-dot.error {
+      background: var(--accent-vermilion);
+      opacity: 1;
+    }
+
+    @keyframes pill-pulse {
+      0%, 100% { transform: scale(1); box-shadow: 0 0 0 2px rgba(228, 87, 46, 0.28); }
+      50% { transform: scale(1.18); box-shadow: 0 0 0 5px rgba(228, 87, 46, 0.14); }
     }
 
     .pill-info {
       display: flex;
       flex-direction: column;
       justify-content: center;
-      min-width: 90px;
-      margin-left: 2px;
-      cursor: grab;
+      min-width: 0;
+      flex: 1;
+      gap: 1px;
     }
+
     .pill-title {
-      font-size: 12px;
-      font-weight: 600;
-      letter-spacing: 0.15px;
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--ink-cream);
       line-height: 1.15;
-      color: var(--text-primary);
+      letter-spacing: -0.015em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
+
     .pill-timer {
-      font-size: 11px;
-      color: var(--text-muted);
+      font-size: 10.5px;
+      font-weight: 500;
+      color: rgba(241, 233, 216, 0.72);
+      line-height: 1.1;
       font-variant-numeric: tabular-nums;
-      font-family: var(--font-mono);
-      line-height: 1.15;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
 
     .waveform {
-      display: none;
-      align-items: center;
-      gap: 3px;
-      height: 16px;
-      padding: 0 4px;
-    }
-    .waveform.active {
       display: flex;
+      align-items: center;
+      gap: 2.5px;
+      height: 16px;
+      flex-shrink: 0;
     }
+
     .waveform-bar {
       width: 2.5px;
-      height: 5px;
-      background: #fb7185;
-      border-radius: 2px;
-      animation: wave-bar 0.65s ease-in-out infinite alternate;
+      height: 4px;
+      border-radius: 99px;
+      background: rgba(241, 233, 216, 0.28);
+      transition: height 120ms ease, background-color 120ms ease;
     }
-    .waveform-bar:nth-child(1) { animation-delay: 0.05s; height: 6px; }
-    .waveform-bar:nth-child(2) { animation-delay: 0.20s; height: 13px; }
-    .waveform-bar:nth-child(3) { animation-delay: 0.35s; height: 16px; }
-    .waveform-bar:nth-child(4) { animation-delay: 0.15s; height: 11px; }
-    .waveform-bar:nth-child(5) { animation-delay: 0.30s; height: 7px; }
+
+    .waveform.active .waveform-bar {
+      background: var(--accent-vermilion);
+      animation: wave-bar 0.72s ease-in-out infinite alternate;
+    }
+
+    .waveform.active .waveform-bar:nth-child(2) { animation-delay: 0.12s; }
+    .waveform.active .waveform-bar:nth-child(3) { animation-delay: 0.24s; }
+    .waveform.active .waveform-bar:nth-child(4) { animation-delay: 0.36s; }
+    .waveform.active .waveform-bar:nth-child(5) { animation-delay: 0.18s; }
 
     @keyframes wave-bar {
-      0% { transform: scaleY(0.35); opacity: 0.6; }
-      100% { transform: scaleY(1.35); opacity: 1; }
+      0% { height: 4px; }
+      100% { height: 15px; }
     }
 
     .pill-actions {
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: 4px;
+      flex-shrink: 0;
     }
+
     .pill-btn {
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      border: none;
+      background: rgba(241, 233, 216, 0.11);
+      color: var(--ink-cream);
       display: flex;
       align-items: center;
       justify-content: center;
-      width: 22px;
-      height: 22px;
-      border-radius: 50%;
-      background: rgba(255, 255, 255, 0.08);
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      color: var(--text-secondary);
       cursor: pointer;
-      transition: background-color var(--ease-fast), color var(--ease-fast), border-color var(--ease-fast), transform var(--ease-fast);
+      transition: background-color 140ms ease, color 140ms ease;
     }
+
     .pill-btn:hover {
-      background: rgba(255, 255, 255, 0.2);
-      color: #ffffff;
-      transform: scale(1.06);
+      background: rgba(241, 233, 216, 0.22);
     }
+
     .pill-btn.stop {
-      background: rgba(239, 68, 68, 0.28);
-      border-color: rgba(239, 68, 68, 0.5);
-      color: #fecaca;
+      background: var(--accent-vermilion);
+      color: var(--ink-cream);
     }
+
     .pill-btn.stop:hover {
-      background: rgba(239, 68, 68, 0.5);
-      color: #ffffff;
+      background: var(--accent-vermilion-hover);
     }
 
     /* ============================================================
-       2. SETTINGS & MODEL MANAGER WINDOW (#settings)
+       2. SETTINGS WINDOW (#settings) - Warm Oat & Ivory Brand Layout
        ============================================================ */
     #settings-container {
-      display: none;
       width: 100%;
       height: 100%;
-      background: transparent;
-      user-select: text;
+      display: none;
+      background: var(--bg-oat);
+      color: var(--ink-forest);
     }
 
     .settings-layout {
       display: flex;
       width: 100%;
       height: 100%;
-      overflow: hidden;
     }
 
-    /* Sidebar Rail */
+    /* Sidebar */
     .settings-sidebar {
-      width: 212px;
+      width: 216px;
       flex-shrink: 0;
-      background: var(--bg-sidebar);
-      border-right: 1px solid var(--border-subtle);
-      padding: 18px 12px 14px;
+      background: var(--bg-oat);
+      border-right: 1px solid var(--border-sand);
+      padding: 20px 14px 16px;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
-      gap: 16px;
     }
 
-    .sidebar-top {
-      display: flex;
-      flex-direction: column;
-      gap: 16px;
-    }
-
-    .app-brand {
+    .brand-header {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 2px 8px 14px;
-      border-bottom: 1px solid var(--border-subtle);
+      padding: 4px 8px 18px;
     }
-    .brand-left {
+
+    .brand-lockup {
       display: flex;
       align-items: center;
       gap: 10px;
     }
-    .brand-mark {
-      width: 28px;
-      height: 28px;
-      border-radius: 7px;
-      background: var(--accent-tint);
-      border: 1px solid var(--accent-border);
-      color: var(--accent-text);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      flex-shrink: 0;
+
+    .brand-wordmark {
+      font-size: 20px;
+      line-height: 1;
+      letter-spacing: -0.035em;
+      font-weight: 500;
+      color: var(--ink-forest);
     }
-    .brand-name {
-      font-size: 15px;
-      font-weight: 650;
-      letter-spacing: -0.01em;
-      color: var(--text-primary);
+
+    .brand-wordmark span {
+      font-weight: 700;
+      color: var(--accent-vermilion);
     }
+
     .brand-version {
       font-size: 11px;
-      font-family: var(--font-mono);
-      font-variant-numeric: tabular-nums;
-      color: var(--text-muted);
-      padding: 2px 6px;
-      border-radius: 5px;
-      background: rgba(255, 255, 255, 0.04);
-      border: 1px solid var(--border-subtle);
+      font-weight: 500;
+      color: var(--ink-muted);
     }
 
     .settings-nav {
       display: flex;
       flex-direction: column;
-      gap: 3px;
+      gap: 4px;
     }
 
     .nav-item {
-      position: relative;
       display: flex;
       align-items: center;
       gap: 10px;
       width: 100%;
-      padding: 9px 11px;
-      border-radius: var(--radius-md);
-      background: transparent;
+      padding: 10px 12px;
+      border-radius: 10px;
       border: 1px solid transparent;
-      color: var(--text-muted);
-      font-family: inherit;
+      background: transparent;
+      color: var(--ink-forest-soft);
       font-size: 13.5px;
       font-weight: 500;
       text-align: left;
       cursor: pointer;
-      transition: color var(--ease-fast), background-color var(--ease-fast), border-color var(--ease-fast);
+      transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
     }
+
+    .nav-item:hover {
+      background: var(--bg-ivory);
+      color: var(--ink-forest);
+    }
+
+    .nav-item.active {
+      background: var(--ink-forest);
+      color: var(--ink-cream);
+      font-weight: 700;
+    }
+
     .nav-item svg {
       flex-shrink: 0;
-      opacity: 0.78;
-      transition: opacity var(--ease-fast), color var(--ease-fast);
+      opacity: 0.86;
     }
-    .nav-item:hover {
-      color: var(--text-primary);
-      background: rgba(255, 255, 255, 0.04);
-    }
-    .nav-item:hover svg {
-      opacity: 1;
-    }
-    .nav-item.active {
-      color: var(--text-primary);
-      background: var(--accent-tint);
-      border-color: var(--accent-border);
-    }
+
     .nav-item.active svg {
-      color: var(--accent-text);
       opacity: 1;
     }
 
-    /* Sidebar Live Status Card */
-    .sidebar-status {
-      padding: 10px 11px;
-      border-radius: var(--radius-md);
-      background: rgba(255, 255, 255, 0.025);
-      border: 1px solid var(--border-subtle);
+    .sidebar-summary {
+      background: var(--bg-ivory);
+      border: 1px solid var(--border-sand);
+      border-radius: 12px;
+      padding: 12px;
       display: flex;
       flex-direction: column;
       gap: 8px;
     }
-    .status-kv {
+
+    .summary-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      font-size: 11.5px;
-    }
-    .status-k {
-      color: var(--text-muted);
-    }
-    .status-v {
-      color: var(--text-secondary);
-      font-family: var(--font-mono);
-      font-size: 11px;
-      font-variant-numeric: tabular-nums;
-      max-width: 112px;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-    kbd {
-      display: inline-block;
-      padding: 1px 6px;
-      font-family: var(--font-mono);
-      font-size: 11px;
-      color: var(--text-primary);
-      background: var(--bg-elevated);
-      border: 1px solid var(--border-default);
-      border-radius: 4px;
+      font-size: 12px;
     }
 
-    /* Content Column */
+    .summary-label {
+      color: var(--ink-muted);
+      font-weight: 500;
+    }
+
+    .summary-value {
+      color: var(--ink-forest);
+      font-weight: 700;
+      text-align: right;
+    }
+
+    kbd {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: var(--bg-oat);
+      border: 1px solid var(--border-sand);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--ink-forest);
+    }
+
+    /* Main Column */
     .settings-main {
       flex: 1;
       min-width: 0;
       display: flex;
       flex-direction: column;
-      height: 100%;
-      background: var(--bg-ground);
+      background: var(--bg-oat);
     }
 
     .settings-content {
       flex: 1;
       overflow-y: auto;
-      padding: 26px 32px 24px;
+      padding: 24px 28px 28px;
+    }
+
+    .settings-content::-webkit-scrollbar {
+      width: 8px;
+    }
+
+    .settings-content::-webkit-scrollbar-thumb {
+      background: var(--border-strong);
+      border-radius: 99px;
+      border: 2px solid var(--bg-oat);
     }
 
     .tab-section {
       display: none;
-      max-width: 640px;
+      max-width: 60ch;
     }
+
     .tab-section.active {
       display: block;
     }
 
     .section-header {
-      margin-bottom: 20px;
+      margin-bottom: 18px;
     }
+
     .section-title {
-      font-size: 20px;
-      font-weight: 650;
-      letter-spacing: -0.02em;
-      color: var(--text-primary);
-      line-height: 1.25;
+      font-size: 21px;
+      font-weight: 700;
+      letter-spacing: -0.025em;
+      color: var(--ink-forest);
+      margin-bottom: 4px;
     }
+
     .section-desc {
-      margin-top: 6px;
       font-size: 13.5px;
-      color: var(--text-muted);
-      line-height: 1.5;
-      max-width: 64ch;
+      color: var(--ink-muted);
     }
 
-    /* Grouped Preference Panels */
-    .pref-group {
-      background: transparent;
-      border: 1px solid var(--border-subtle);
-      border-radius: var(--radius-lg);
-      margin-bottom: 16px;
+    /* Cards & Groups */
+    .card-panel {
+      background: var(--bg-ivory);
+      border: 1px solid var(--border-sand);
+      border-radius: 16px;
       overflow: hidden;
-    }
-    .pref-group-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 11px 16px;
-      border-bottom: 1px solid var(--border-subtle);
-      background: #191e29;
-    }
-    .pref-group-title {
-      font-size: 12px;
-      font-weight: 600;
-      letter-spacing: 0.02em;
-      color: var(--text-secondary);
-    }
-    .pref-group-meta {
-      font-size: 12px;
-      color: var(--text-muted);
-      font-variant-numeric: tabular-nums;
+      margin-bottom: 14px;
     }
 
-    .pref-row {
-      padding: 15px 16px;
-      background: var(--bg-surface);
-      border-bottom: 1px solid var(--border-subtle);
+    .panel-row {
+      padding: 16px 18px;
+      border-bottom: 1px solid var(--border-sand);
     }
-    .pref-row:last-child {
+
+    .panel-row:last-child {
       border-bottom: none;
-    }
-
-    .pref-row-split {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 16px;
     }
 
     .field-label {
       display: block;
-      font-size: 13.5px;
-      font-weight: 600;
-      color: var(--text-primary);
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--ink-forest);
       margin-bottom: 3px;
     }
+
     .field-desc {
       font-size: 12.5px;
-      color: var(--text-muted);
-      line-height: 1.45;
+      color: var(--ink-muted);
       margin-bottom: 10px;
     }
-    .field-desc code {
-      font-family: var(--font-mono);
-      font-size: 11.5px;
-      color: var(--text-secondary);
-      background: rgba(255, 255, 255, 0.06);
-      padding: 1px 5px;
-      border-radius: 4px;
-    }
 
-    /* Form Controls */
+    /* Inputs & Selects */
     .select-wrap {
       position: relative;
-      width: 100%;
-    }
-    .select-wrap::after {
-      content: "";
-      position: absolute;
-      right: 12px;
-      top: 50%;
-      width: 14px;
-      height: 14px;
-      transform: translateY(-50%);
-      pointer-events: none;
-      background-color: var(--text-muted);
-      -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E") no-repeat center / contain;
-      mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E") no-repeat center / contain;
     }
 
-    select, input[type="text"], input[type="number"] {
+    select, input[type="text"] {
       width: 100%;
-      height: 36px;
-      background: var(--bg-ground);
-      border: 1px solid var(--border-default);
-      border-radius: var(--radius-md);
-      color: var(--text-primary);
+      height: 38px;
       padding: 0 12px;
-      font-family: inherit;
-      font-size: 13px;
-      outline: none;
-      transition: border-color var(--ease-fast), background-color var(--ease-fast), box-shadow var(--ease-fast);
+      border-radius: 10px;
+      border: 1px solid var(--border-sand);
+      background: var(--bg-oat);
+      color: var(--ink-forest);
+      font-size: 13.5px;
+      font-weight: 500;
+      transition: border-color 140ms ease, background-color 140ms ease;
     }
+
     select {
       appearance: none;
-      -webkit-appearance: none;
       padding-right: 34px;
       cursor: pointer;
     }
-    select:hover, input[type="text"]:hover, input[type="number"]:hover {
-      border-color: var(--border-strong);
-    }
-    select:focus, input[type="text"]:focus, input[type="number"]:focus {
-      border-color: var(--accent-text);
-      box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.18);
-    }
-    input::placeholder {
-      color: #7c879b;
+
+    .select-wrap::after {
+      content: "";
+      position: absolute;
+      right: 14px;
+      top: 50%;
+      width: 7px;
+      height: 7px;
+      border-right: 1.8px solid var(--ink-forest);
+      border-bottom: 1.8px solid var(--ink-forest);
+      transform: translateY(-65%) rotate(45deg);
+      pointer-events: none;
     }
 
-    .input-unit-wrap {
-      position: relative;
+    select:hover, input[type="text"]:hover {
+      border-color: var(--border-strong);
+    }
+
+    input[type="text"]:focus, select:focus {
+      background: #FFFFFF;
+      border-color: var(--ink-forest);
+      outline: none;
+    }
+
+    .inline-action-row {
       display: flex;
+      gap: 8px;
       align-items: center;
     }
-    .input-unit-wrap input {
-      padding-right: 40px;
-      font-family: var(--font-mono);
-      font-variant-numeric: tabular-nums;
-    }
-    .input-unit {
-      position: absolute;
-      right: 12px;
-      font-size: 11.5px;
-      font-family: var(--font-mono);
-      color: var(--text-muted);
-      pointer-events: none;
+
+    .inline-action-row input[type="text"] {
+      flex: 1;
     }
 
     /* Toggle Rows */
@@ -620,161 +542,107 @@
       align-items: center;
       justify-content: space-between;
       gap: 16px;
-      padding: 13px 16px;
-      background: var(--bg-surface);
-      border-bottom: 1px solid var(--border-subtle);
-      transition: background-color var(--ease-fast);
+      padding: 15px 18px;
+      border-bottom: 1px solid var(--border-sand);
     }
+
     .toggle-row:last-child {
       border-bottom: none;
     }
-    .toggle-row:hover {
-      background: rgba(255, 255, 255, 0.015);
-    }
-    .toggle-copy {
-      flex: 1;
-      min-width: 0;
-    }
+
     .toggle-copy label {
       display: block;
-      font-size: 13.5px;
-      font-weight: 550;
-      color: var(--text-primary);
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--ink-forest);
       cursor: pointer;
       margin-bottom: 2px;
     }
+
     .toggle-copy p {
       font-size: 12.5px;
-      color: var(--text-muted);
-      line-height: 1.45;
-      margin: 0;
-    }
-    .toggle-copy code {
-      font-family: var(--font-mono);
-      font-size: 11.5px;
-      color: var(--text-secondary);
-      background: rgba(255, 255, 255, 0.06);
-      padding: 1px 5px;
-      border-radius: 4px;
+      color: var(--ink-muted);
     }
 
     .switch {
       position: relative;
       display: inline-block;
-      width: 40px;
-      height: 22px;
+      width: 44px;
+      height: 24px;
       flex-shrink: 0;
     }
+
     .switch input {
       opacity: 0;
       width: 0;
       height: 0;
-      position: absolute;
-    }
-    .slider {
-      position: absolute;
-      cursor: pointer;
-      inset: 0;
-      background-color: #2c3344;
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      border-radius: 9999px;
-      transition: background-color var(--ease-fast), border-color var(--ease-fast);
-    }
-    .slider::before {
-      position: absolute;
-      content: "";
-      height: 16px;
-      width: 16px;
-      left: 2px;
-      top: 2px;
-      background-color: #f8fafc;
-      border-radius: 50%;
-      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
-      transition: transform var(--ease-fast);
-    }
-    .switch input:checked + .slider {
-      background-color: var(--accent);
-      border-color: var(--accent-text);
-    }
-    .switch input:checked + .slider::before {
-      transform: translateX(18px);
-    }
-    .switch input:focus-visible + .slider {
-      outline: 2px solid var(--accent-text);
-      outline-offset: 2px;
     }
 
-    /* Callout Banners (1px semantic border, drawn SVG icon, no thick left bar) */
+    .slider {
+      position: absolute;
+      inset: 0;
+      border-radius: 99px;
+      background: var(--bg-oat-deep);
+      border: 1px solid var(--border-strong);
+      cursor: pointer;
+      transition: background-color 150ms ease, border-color 150ms ease;
+    }
+
+    .slider::before {
+      content: "";
+      position: absolute;
+      width: 18px;
+      height: 18px;
+      left: 2px;
+      top: 2px;
+      border-radius: 50%;
+      background: var(--bg-ivory);
+      transition: transform 150ms ease, background-color 150ms ease;
+    }
+
+    .switch input:checked + .slider {
+      background: var(--ink-forest);
+      border-color: var(--ink-forest);
+    }
+
+    .switch input:checked + .slider::before {
+      transform: translateX(20px);
+      background: var(--ink-cream);
+    }
+
+    /* Callouts */
     .callout {
       display: flex;
       align-items: flex-start;
       gap: 12px;
-      padding: 13px 15px;
-      border-radius: var(--radius-lg);
-      border: 1px solid var(--border-subtle);
-      background: var(--bg-surface);
+      padding: 13px 16px;
+      border-radius: 14px;
       margin-bottom: 14px;
-    }
-    .callout-icon {
-      flex-shrink: 0;
-      margin-top: 1px;
-    }
-    .callout-body {
-      flex: 1;
-      min-width: 0;
-    }
-    .callout-title-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      flex-wrap: wrap;
-      margin-bottom: 3px;
-    }
-    .callout-title {
-      font-size: 13px;
-      font-weight: 600;
-      color: var(--text-primary);
-    }
-    .callout-desc {
-      font-size: 12.5px;
-      color: var(--text-muted);
-      line-height: 1.45;
-    }
-
-    .callout.success {
-      background: var(--success-tint);
-      border-color: var(--success-border);
-    }
-    .callout.success .callout-icon,
-    .callout.success .callout-title {
-      color: var(--success-text);
-    }
-    .callout.success .callout-desc {
-      color: #c8efe0;
+      border: 1px solid var(--border-sand);
+      background: var(--bg-ivory);
     }
 
     .callout.warning {
-      background: var(--warning-tint);
-      border-color: var(--warning-border);
-    }
-    .callout.warning .callout-icon,
-    .callout.warning .callout-title {
-      color: var(--warning-text);
-    }
-    .callout.warning .callout-desc {
-      color: #f3e4c3;
+      border-color: rgba(228, 87, 46, 0.5);
+      background: #FBF1EA;
     }
 
-    .spec-pill {
-      font-family: var(--font-mono);
-      font-size: 11px;
-      font-variant-numeric: tabular-nums;
-      color: var(--success-text);
-      background: rgba(16, 185, 129, 0.14);
-      border: 1px solid rgba(16, 185, 129, 0.30);
-      padding: 2px 8px;
-      border-radius: 9999px;
+    .callout-icon {
+      flex-shrink: 0;
+      margin-top: 2px;
+      color: var(--accent-vermilion);
+    }
+
+    .callout-title {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--ink-forest);
+      margin-bottom: 2px;
+    }
+
+    .callout-desc {
+      font-size: 12.5px;
+      color: var(--ink-muted);
     }
 
     /* Model Cards */
@@ -785,103 +653,100 @@
     }
 
     .model-card {
+      background: var(--bg-ivory);
+      border: 1px solid var(--border-sand);
+      border-radius: 14px;
+      padding: 14px 16px;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 16px;
-      background: var(--bg-surface);
-      border: 1px solid var(--border-subtle);
-      border-radius: var(--radius-lg);
-      padding: 14px 16px;
-      transition: border-color var(--ease-fast), background-color var(--ease-fast);
+      gap: 14px;
+      transition: border-color 140ms ease, background-color 140ms ease;
     }
-    .model-card:hover {
-      border-color: var(--border-default);
-    }
+
     .model-card.active {
-      border-color: var(--accent-border);
-      background: rgba(37, 99, 235, 0.08);
+      border-color: var(--ink-forest);
+      box-shadow: inset 3px 0 0 var(--accent-vermilion);
     }
+
     .model-meta {
       flex: 1;
       min-width: 0;
     }
+
     .model-title-row {
       display: flex;
       align-items: center;
-      gap: 7px;
       flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 4px;
     }
+
     .model-title-row h2 {
-      font-size: 14px;
-      font-weight: 600;
-      color: var(--text-primary);
-    }
-    .model-desc {
-      font-size: 12.5px;
-      color: var(--text-muted);
-      margin-top: 4px;
-      line-height: 1.45;
-    }
-    .model-size {
-      font-family: var(--font-mono);
-      font-size: 11.5px;
-      font-variant-numeric: tabular-nums;
-      color: var(--text-secondary);
+      font-size: 14.5px;
+      font-weight: 700;
+      color: var(--ink-forest);
     }
 
     .badge {
       display: inline-flex;
       align-items: center;
-      gap: 4px;
+      padding: 2px 8px;
+      border-radius: 99px;
       font-size: 11px;
-      padding: 2px 7px;
-      border-radius: 9999px;
-      font-weight: 600;
-      line-height: 1.3;
-    }
-    .badge.recommended {
-      background: var(--success-tint);
-      color: var(--success-text);
-      border: 1px solid var(--success-border);
-    }
-    .badge.installed {
-      background: var(--accent-tint);
-      color: var(--accent-text);
-      border: 1px solid var(--accent-border);
-    }
-    .badge.neutral {
-      background: rgba(255, 255, 255, 0.06);
-      color: var(--text-secondary);
-      border: 1px solid var(--border-subtle);
+      font-weight: 700;
     }
 
-    /* Download Progress */
+    .badge.recommended {
+      background: rgba(228, 87, 46, 0.12);
+      color: var(--accent-vermilion);
+    }
+
+    .badge.installed {
+      background: rgba(18, 51, 43, 0.1);
+      color: var(--ink-forest);
+    }
+
+    .model-desc {
+      font-size: 12.5px;
+      color: var(--ink-muted);
+    }
+
+    .model-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
     .progress-wrap {
       display: none;
-      margin-top: 9px;
+      margin-top: 10px;
     }
+
     .progress-header {
       display: flex;
       justify-content: space-between;
       font-size: 11.5px;
-      color: var(--text-secondary);
-      font-variant-numeric: tabular-nums;
+      font-weight: 600;
+      color: var(--ink-muted);
       margin-bottom: 4px;
     }
+
     .progress-bar-container {
       width: 100%;
-      height: 5px;
-      background: rgba(255, 255, 255, 0.09);
-      border-radius: 9999px;
+      height: 6px;
+      border-radius: 99px;
+      background: var(--bg-oat-deep);
       overflow: hidden;
     }
+
     .progress-bar-fill {
       width: 0%;
       height: 100%;
-      background: var(--accent-text);
-      border-radius: 9999px;
-      transition: width 0.18s ease;
+      border-radius: 99px;
+      background: var(--accent-vermilion);
+      transition: width 160ms ease;
     }
 
     /* Buttons */
@@ -889,89 +754,79 @@
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      gap: 6px;
-      height: 34px;
+      height: 36px;
       padding: 0 14px;
-      border-radius: var(--radius-md);
-      font-family: inherit;
-      font-size: 13px;
-      font-weight: 600;
+      border-radius: 10px;
       border: 1px solid transparent;
+      font-size: 13px;
+      font-weight: 700;
       cursor: pointer;
+      transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, opacity 140ms ease;
       white-space: nowrap;
-      transition: background-color var(--ease-fast), border-color var(--ease-fast), color var(--ease-fast), opacity var(--ease-fast);
     }
+
     .btn:disabled {
       opacity: 0.55;
-      cursor: not-allowed;
-    }
-    .btn-primary {
-      background: var(--accent);
-      color: #ffffff;
-      border-color: rgba(255, 255, 255, 0.1);
-    }
-    .btn-primary:hover:not(:disabled) {
-      background: var(--accent-hover);
-    }
-    .btn-secondary {
-      background: var(--bg-elevated);
-      color: var(--text-primary);
-      border-color: var(--border-default);
-    }
-    .btn-secondary:hover:not(:disabled) {
-      background: var(--bg-hover);
-      border-color: var(--border-strong);
-    }
-    .btn-active-state {
-      background: var(--accent-tint);
-      color: var(--accent-text);
-      border-color: var(--accent-border);
-      opacity: 1 !important;
       cursor: default;
     }
 
-    /* Inline Input + Action Row */
-    .inline-action-row {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-    .inline-action-row input {
-      flex: 1;
+    .btn-primary {
+      background: var(--ink-forest);
+      color: var(--ink-cream);
     }
 
-    /* Vocabulary Tag Editor */
+    .btn-primary:hover:not(:disabled) {
+      background: var(--ink-forest-soft);
+    }
+
+    .btn-accent {
+      background: var(--accent-vermilion);
+      color: var(--ink-cream);
+    }
+
+    .btn-accent:hover:not(:disabled) {
+      background: var(--accent-vermilion-hover);
+    }
+
+    .btn-secondary {
+      background: var(--bg-oat);
+      border-color: var(--border-sand);
+      color: var(--ink-forest);
+    }
+
+    .btn-secondary:hover:not(:disabled) {
+      background: var(--bg-oat-deep);
+    }
+
+    .btn-active-state,
+    .btn-active-state:disabled {
+      opacity: 1;
+      background: rgba(18, 51, 43, 0.12);
+      color: var(--ink-forest);
+      border-color: rgba(18, 51, 43, 0.3);
+    }
+
+    /* Vocabulary Tags */
     .tags-container {
       display: flex;
       flex-wrap: wrap;
-      gap: 7px;
-      padding: 12px;
-      background: var(--bg-ground);
-      border: 1px solid var(--border-default);
-      border-radius: var(--radius-md);
-      min-height: 92px;
-      align-content: flex-start;
-      margin-top: 10px;
+      gap: 8px;
+      margin-top: 12px;
     }
-    .tags-empty {
-      width: 100%;
-      text-align: center;
-      padding: 18px 8px;
-      font-size: 12.5px;
-      color: var(--text-muted);
-    }
+
     .tag-pill {
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      padding: 4px 8px 4px 10px;
-      background: var(--accent-tint);
-      border: 1px solid var(--accent-border);
-      color: #dbeafe;
-      border-radius: 9999px;
+      padding: 5px 10px;
+      border-radius: 99px;
+      background: var(--bg-oat);
+      border: 1px solid var(--border-sand);
       font-size: 12.5px;
-      font-weight: 500;
+      font-weight: 600;
+      color: var(--ink-forest);
     }
+
     .tag-remove {
       display: inline-flex;
       align-items: center;
@@ -981,154 +836,166 @@
       border-radius: 50%;
       border: none;
       background: transparent;
-      color: #93c5fd;
+      color: var(--ink-muted);
       cursor: pointer;
-      padding: 0;
-      transition: background-color var(--ease-fast), color var(--ease-fast);
-    }
-    .tag-remove:hover {
-      background: rgba(255, 255, 255, 0.14);
-      color: #ffffff;
     }
 
-    /* LLM Connection Status */
-    .status-line {
+    .tag-remove:hover {
+      background: rgba(228, 87, 46, 0.15);
+      color: var(--accent-vermilion);
+    }
+
+    .tags-empty {
+      font-size: 12.5px;
+      color: var(--ink-muted);
+      padding: 8px 0;
+    }
+
+    .panel-header-row {
       display: flex;
       align-items: center;
-      gap: 7px;
-      margin-top: 9px;
+      justify-content: space-between;
+      padding: 12px 18px;
+      border-bottom: 1px solid var(--border-sand);
       font-size: 12.5px;
-      color: var(--text-muted);
+      font-weight: 700;
+      color: var(--ink-muted);
     }
-    .status-line.ok { color: var(--success-text); }
-    .status-line.warn { color: var(--warning-text); }
-    .status-line.err { color: var(--danger-text); }
 
-    /* Sticky Footer */
+    /* Advanced Custom Server Disclosure */
+    details.advanced-disclosure {
+      margin-top: 12px;
+      background: var(--bg-ivory);
+      border: 1px solid var(--border-sand);
+      border-radius: 14px;
+      padding: 12px 16px;
+    }
+
+    details.advanced-disclosure summary {
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--ink-forest);
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    details.advanced-disclosure summary::after {
+      content: "+";
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--ink-muted);
+    }
+
+    details.advanced-disclosure[open] summary::after {
+      content: "−";
+    }
+
+    .advanced-body {
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border-sand);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .status-line {
+      margin-top: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ink-muted);
+    }
+
+    .status-line.ok { color: var(--accent-sage); }
+    .status-line.err { color: var(--accent-vermilion); }
+
+    /* Footer */
     .settings-footer {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 16px;
-      padding: 13px 32px;
-      background: rgba(12, 14, 19, 0.96);
-      border-top: 1px solid var(--border-subtle);
-      flex-shrink: 0;
+      padding: 12px 28px;
+      background: var(--bg-ivory);
+      border-top: 1px solid var(--border-sand);
     }
+
     .dirty-status {
       display: flex;
       align-items: center;
       gap: 8px;
       font-size: 12.5px;
-      color: var(--text-muted);
+      font-weight: 600;
+      color: var(--ink-muted);
     }
+
     .dirty-dot {
-      width: 7px;
-      height: 7px;
+      width: 8px;
+      height: 8px;
       border-radius: 50%;
-      background: var(--success);
-      transition: background-color var(--ease-fast);
+      background: var(--accent-sage);
     }
+
     .dirty-status.unsaved {
-      color: var(--text-secondary);
+      color: var(--accent-vermilion);
     }
+
     .dirty-status.unsaved .dirty-dot {
-      background: var(--warning);
+      background: var(--accent-vermilion);
     }
 
     /* Toast */
     .toast {
       position: fixed;
-      bottom: 68px;
       right: 24px;
-      display: none;
+      bottom: 72px;
+      padding: 10px 14px;
+      border-radius: 10px;
+      background: var(--ink-forest);
+      color: var(--ink-cream);
+      font-size: 12.5px;
+      font-weight: 700;
+      display: flex;
       align-items: center;
       gap: 8px;
-      padding: 10px 14px;
-      background: var(--bg-elevated);
-      border: 1px solid var(--border-default);
-      border-radius: var(--radius-md);
-      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
-      color: var(--text-primary);
-      font-size: 13px;
-      font-weight: 500;
-      z-index: 100;
-    }
-    .toast.show {
-      display: flex;
-    }
-    .toast.error {
-      border-color: var(--danger-border);
-      color: #fee2e2;
-    }
-    .toast.success .toast-icon {
-      color: var(--success-text);
-    }
-    .toast.error .toast-icon {
-      color: var(--danger-text);
+      opacity: 0;
+      transform: translateY(8px);
+      pointer-events: none;
+      transition: opacity 160ms ease, transform 160ms ease;
+      z-index: 999;
     }
 
-    /* Responsive collapse for narrower viewports */
-    @media (max-width: 620px) {
-      .settings-layout {
-        flex-direction: column;
-      }
-      .settings-sidebar {
-        width: 100%;
-        padding: 12px 14px 10px;
-        border-right: none;
-        border-bottom: 1px solid var(--border-subtle);
-        gap: 10px;
-      }
-      .app-brand {
-        padding: 0 2px 10px;
-      }
-      .settings-nav {
-        flex-direction: row;
-        overflow-x: auto;
-        gap: 4px;
-      }
-      .nav-item {
-        width: auto;
-        white-space: nowrap;
-        padding: 7px 10px;
-      }
-      .sidebar-status {
-        display: none;
-      }
-      .settings-content {
-        padding: 20px 18px;
-      }
-      .pref-row-split {
-        grid-template-columns: 1fr;
-      }
-      .settings-footer {
-        padding: 12px 18px;
-      }
+    .toast.visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    .toast.error {
+      background: var(--accent-vermilion);
+      color: var(--ink-cream);
     }
   </style>
 </head>
 <body>
 
   <!-- ============================================================
-       1. FLOATING OVERLAY CAPSULE (Capsule only, no outer padding)
+       1. FLOATING OVERLAY PILL (#overlay)
        ============================================================ -->
   <div id="overlay-container" data-tauri-drag-region>
     <div class="pill-card" id="pill-card" data-tauri-drag-region>
-      <div class="drag-grip" title="Drag to reposition anywhere" data-tauri-drag-region>
-        <svg width="8" height="14" viewBox="0 0 8 14" fill="currentColor" aria-hidden="true">
-          <circle cx="2" cy="2" r="1.2" />
-          <circle cx="6" cy="2" r="1.2" />
-          <circle cx="2" cy="7" r="1.2" />
-          <circle cx="6" cy="7" r="1.2" />
-          <circle cx="2" cy="12" r="1.2" />
-          <circle cx="6" cy="12" r="1.2" />
+      <div class="pill-mark" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 120 120">
+          <rect width="120" height="120" rx="34" fill="#F1E9D8"></rect>
+          <rect x="52" y="48" width="16" height="48" rx="8" fill="#12332B"></rect>
+          <circle cx="60" cy="40" r="15" fill="#E4572E"></circle>
         </svg>
       </div>
       <div class="status-dot" id="pill-dot"></div>
 
       <div class="pill-info" data-tauri-drag-region>
-        <span class="pill-title" id="pill-title">VoiceKey</span>
+        <span class="pill-title" id="pill-title">voicekey</span>
         <span class="pill-timer" id="pill-timer">Ready</span>
       </div>
 
@@ -1141,23 +1008,23 @@
       </div>
 
       <div class="pill-actions">
-        <button type="button" class="pill-btn stop" id="btn-stop" title="Stop &amp; Paste" aria-label="Stop and paste" style="display: none;">
-          <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-            <rect x="4" y="4" width="16" height="16" rx="2" />
+        <button type="button" class="pill-btn stop" id="btn-stop" title="Stop and paste" aria-label="Stop and paste" style="display: none;">
+          <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <rect x="5" y="5" width="14" height="14" rx="2" />
           </svg>
         </button>
 
-        <button type="button" class="pill-btn" id="btn-cancel" title="Cancel Recording" aria-label="Cancel recording" style="display: none;">
+        <button type="button" class="pill-btn" id="btn-cancel" title="Cancel recording" aria-label="Cancel recording" style="display: none;">
           <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true">
             <line x1="18" y1="6" x2="6" y2="18"></line>
             <line x1="6" y1="6" x2="18" y2="18"></line>
           </svg>
         </button>
 
-        <button type="button" class="pill-btn" id="btn-settings" title="Settings &amp; Models" aria-label="Open settings and models">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <button type="button" class="pill-btn" id="btn-settings" title="Open settings" aria-label="Open settings">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="3"></circle>
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
           </svg>
         </button>
       </div>
@@ -1165,145 +1032,108 @@
   </div>
 
   <!-- ============================================================
-       2. SETTINGS & MODEL MANAGER WINDOW
+       2. SETTINGS WINDOW (#settings)
        ============================================================ -->
   <div id="settings-container">
     <div class="settings-layout">
-      <!-- Sidebar Rail -->
       <aside class="settings-sidebar">
-        <div class="sidebar-top">
-          <div class="app-brand">
-            <div class="brand-left">
-              <div class="brand-mark" aria-hidden="true">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
-                  <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
-                  <line x1="12" y1="19" x2="12" y2="23"></line>
-                  <line x1="8" y1="23" x2="16" y2="23"></line>
-                </svg>
-              </div>
-              <span class="brand-name">VoiceKey</span>
+        <div>
+          <div class="brand-header">
+            <div class="brand-lockup">
+              <svg width="30" height="30" viewBox="0 0 120 120" aria-hidden="true">
+                <rect width="120" height="120" rx="34" fill="#12332B"></rect>
+                <rect x="52" y="48" width="16" height="48" rx="8" fill="#F1E9D8"></rect>
+                <circle cx="60" cy="40" r="15" fill="#E4572E"></circle>
+              </svg>
+              <div class="brand-wordmark">voice<span>key</span></div>
             </div>
-            <span class="brand-version">v0.2.5</span>
+            <span class="brand-version" id="brand-version"></span>
           </div>
 
           <nav class="settings-nav" role="tablist" aria-label="Settings sections">
             <button type="button" class="nav-item active" role="tab" aria-selected="true" data-tab="models">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <rect x="4" y="4" width="16" height="16" rx="2"></rect>
-                <rect x="9" y="9" width="6" height="6"></rect>
-                <line x1="9" y1="1" x2="9" y2="4"></line>
-                <line x1="15" y1="1" x2="15" y2="4"></line>
-                <line x1="9" y1="20" x2="9" y2="23"></line>
-                <line x1="15" y1="20" x2="15" y2="23"></line>
-                <line x1="20" y1="9" x2="23" y2="9"></line>
-                <line x1="20" y1="14" x2="23" y2="14"></line>
-                <line x1="1" y1="9" x2="4" y2="9"></line>
-                <line x1="1" y1="14" x2="4" y2="14"></line>
-              </svg>
-              <span>Models</span>
-            </button>
-
-            <button type="button" class="nav-item" role="tab" aria-selected="false" data-tab="audio">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"></path>
                 <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
-                <line x1="12" y1="19" x2="12" y2="23"></line>
+                <line x1="12" y1="19" x2="12" y2="22"></line>
               </svg>
-              <span>Audio &amp; Input</span>
+              <span>Speech Models</span>
             </button>
 
-            <button type="button" class="nav-item" role="tab" aria-selected="false" data-tab="dictation">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <line x1="4" y1="6" x2="20" y2="6"></line>
-                <line x1="4" y1="12" x2="16" y2="12"></line>
-                <line x1="4" y1="18" x2="12" y2="18"></line>
+            <button type="button" class="nav-item" role="tab" aria-selected="false" data-tab="input">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="2" y="6" width="20" height="12" rx="2"></rect>
+                <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"></path>
               </svg>
-              <span>Dictation</span>
+              <span>Voice &amp; Input</span>
             </button>
 
-            <button type="button" class="nav-item" role="tab" aria-selected="false" data-tab="vocabulary">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"></path>
-                <line x1="7" y1="7" x2="7.01" y2="7"></line>
+            <button type="button" class="nav-item" role="tab" aria-selected="false" data-tab="cleanup">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3l1.9 4.5L18.5 9l-4.6 1.5L12 15l-1.9-4.5L5.5 9l4.6-1.5L12 3z"></path>
+                <path d="M19 16l.9 2.1L22 19l-2.1.9L19 22l-.9-2.1L16 19l2.1-.9L19 16z"></path>
               </svg>
-              <span>Vocabulary</span>
+              <span>Smart Cleanup</span>
             </button>
 
-            <button type="button" class="nav-item" role="tab" aria-selected="false" data-tab="ai">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+            <button type="button" class="nav-item" role="tab" aria-selected="false" data-tab="words">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 7V4h16v3"></path>
+                <path d="M9 20h6"></path>
+                <path d="M12 4v16"></path>
               </svg>
-              <span>Smart AI &amp; LLM</span>
+              <span>Words &amp; Names</span>
             </button>
           </nav>
         </div>
 
-        <div class="sidebar-status" aria-label="Active configuration summary">
-          <div class="status-kv">
-            <span class="status-k">Shortcut</span>
+        <div class="sidebar-summary" aria-label="Active configuration summary">
+          <div class="summary-row">
+            <span class="summary-label">Shortcut</span>
             <kbd id="sidebar-hotkey-kbd">Ctrl+Shift+Space</kbd>
           </div>
-          <div class="status-kv">
-            <span class="status-k">Model</span>
-            <span class="status-v" id="sidebar-model-badge">base.en</span>
+          <div class="summary-row">
+            <span class="summary-label">Voice Model</span>
+            <span class="summary-value" id="sidebar-model-badge">Balanced</span>
           </div>
         </div>
       </aside>
 
-      <!-- Main Column -->
       <main class="settings-main">
         <div class="settings-content">
-          <!-- TAB 1: MODEL MANAGER -->
+          <!-- TAB 1: SPEECH MODELS -->
           <section class="tab-section active" id="tab-models" role="tabpanel">
             <header class="section-header">
-              <h1 class="section-title">Whisper Model Manager</h1>
-              <p class="section-desc">Manage quantized GGML models for local, offline transcription with zero cloud dependence.</p>
+              <h1 class="section-title">Speech Models</h1>
+              <p class="section-desc">Everything runs privately on your computer. Pick the balance of speed and accuracy you prefer.</p>
             </header>
 
-            <div id="hardware-recommendation" class="callout success">
-              <svg class="callout-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
-              </svg>
-              <div class="callout-body">
-                <div class="callout-title-row">
-                  <span class="callout-title">CPU Profiling Recommendation</span>
-                  <span class="spec-pill" id="recommendation-specs">Detecting CPU...</span>
-                </div>
-                <p class="callout-desc" id="recommendation-text">Checking CPU capabilities...</p>
-              </div>
-            </div>
-
             <div id="no-model-warning" class="callout warning" style="display: none;">
-              <svg class="callout-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <svg class="callout-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
                 <line x1="12" y1="9" x2="12" y2="13"></line>
                 <line x1="12" y1="17" x2="12.01" y2="17"></line>
               </svg>
-              <div class="callout-body">
-                <div class="callout-title-row">
-                  <span class="callout-title">Action Required: No Whisper Model Installed</span>
-                </div>
-                <p class="callout-desc">VoiceKey transcribes audio entirely offline using local GGML models. Download one of the models below before starting voice dictation.</p>
+              <div>
+                <div class="callout-title">Download a speech model to start</div>
+                <p class="callout-desc">VoiceKey needs one local speech model installed before you can dictate.</p>
               </div>
             </div>
 
-            <div class="models-stack" id="models-list">
-              <!-- Dynamically populated model cards -->
-            </div>
+            <div class="models-stack" id="models-list"></div>
           </section>
 
-          <!-- TAB 2: AUDIO & INPUT -->
-          <section class="tab-section" id="tab-audio" role="tabpanel">
+          <!-- TAB 2: VOICE & INPUT -->
+          <section class="tab-section" id="tab-input" role="tabpanel">
             <header class="section-header">
-              <h1 class="section-title">Audio &amp; Microphone</h1>
-              <p class="section-desc">Configure audio input devices and hardware recording properties.</p>
+              <h1 class="section-title">Voice &amp; Input</h1>
+              <p class="section-desc">Choose your microphone, dictation shortcut, and everyday typing behavior.</p>
             </header>
 
-            <div class="pref-group">
-              <div class="pref-row">
-                <label class="field-label" for="audio-device-select">Microphone Device</label>
-                <p class="field-desc">Select the input audio device used for voice recording.</p>
+            <div class="card-panel">
+              <div class="panel-row">
+                <label class="field-label" for="audio-device-select">Microphone</label>
+                <p class="field-desc">Select which microphone VoiceKey listens to.</p>
                 <div class="select-wrap">
                   <select id="audio-device-select">
                     <option value="">System Default</option>
@@ -1311,45 +1141,37 @@
                 </div>
               </div>
 
-              <div class="pref-row">
-                <label class="field-label" for="hotkey-binding-select">Global Dictation Shortcut</label>
-                <p class="field-desc">Keyboard combination to trigger dictation anywhere on your system.</p>
+              <div class="panel-row">
+                <label class="field-label" for="hotkey-binding-select">Dictation Shortcut</label>
+                <p class="field-desc">Press this shortcut in any app to start or stop typing with your voice.</p>
                 <div class="select-wrap">
                   <select id="hotkey-binding-select">
-                    <option value="Ctrl+Shift+Space">Ctrl + Shift + Space (Recommended Default)</option>
+                    <option value="Ctrl+Shift+Space">Ctrl + Shift + Space (Recommended)</option>
                     <option value="Ctrl+Shift+V">Ctrl + Shift + V</option>
-                    <option value="F9">F9 (Single Key / Secondary)</option>
+                    <option value="F9">F9</option>
                     <option value="Alt+Space">Alt + Space</option>
                     <option value="Alt+Z">Alt + Z</option>
                   </select>
                 </div>
               </div>
 
-              <div class="pref-row">
-                <label class="field-label" for="hotkey-mode-select">Hotkey Dictation Mode</label>
-                <p class="field-desc">Choose between single tap toggle or hold-to-talk dictation.</p>
+              <div class="panel-row">
+                <label class="field-label" for="hotkey-mode-select">Activation Style</label>
+                <p class="field-desc">Choose whether you tap once or hold the shortcut while speaking.</p>
                 <div class="select-wrap">
                   <select id="hotkey-mode-select">
-                    <option value="toggle">Toggle (Press once to start, press again to stop &amp; paste)</option>
-                    <option value="hold_to_talk">Hold to Talk (Record while key held down)</option>
+                    <option value="toggle">Press to start, press again to stop and paste</option>
+                    <option value="hold_to_talk">Hold while speaking, release to paste</option>
                   </select>
                 </div>
               </div>
             </div>
-          </section>
 
-          <!-- TAB 3: DICTATION & FORMATTING -->
-          <section class="tab-section" id="tab-dictation" role="tabpanel">
-            <header class="section-header">
-              <h1 class="section-title">Dictation &amp; Auto-Pasting</h1>
-              <p class="section-desc">Fine-tune text normalization, spoken punctuation, and clipboard behavior.</p>
-            </header>
-
-            <div class="pref-group">
+            <div class="card-panel">
               <div class="toggle-row">
                 <div class="toggle-copy">
-                  <label for="check-spoken-punct">Spoken Punctuation Parsing</label>
-                  <p>Convert spoken words like "comma", "period", and "new line" into punctuation.</p>
+                  <label for="check-spoken-punct">Say punctuation aloud</label>
+                  <p>Turn spoken words like "comma", "period", and "new line" into punctuation marks.</p>
                 </div>
                 <label class="switch">
                   <input type="checkbox" id="check-spoken-punct" checked>
@@ -1359,30 +1181,8 @@
 
               <div class="toggle-row">
                 <div class="toggle-copy">
-                  <label for="check-streaming-enabled">Real-Time Streaming Transcription</label>
-                  <p>Speculatively transcribe audio chunks during recording for responsive processing.</p>
-                </div>
-                <label class="switch">
-                  <input type="checkbox" id="check-streaming-enabled" checked>
-                  <span class="slider"></span>
-                </label>
-              </div>
-
-              <div class="toggle-row">
-                <div class="toggle-copy">
-                  <label for="check-vad-auto-commit">Adaptive VAD Silence Auto-Commit</label>
-                  <p>Hands-free dictation: automatically commit text when silence follows speech.</p>
-                </div>
-                <label class="switch">
-                  <input type="checkbox" id="check-vad-auto-commit">
-                  <span class="slider"></span>
-                </label>
-              </div>
-
-              <div class="toggle-row">
-                <div class="toggle-copy">
-                  <label for="check-clipboard-preserve">Preserve Previous Clipboard Contents</label>
-                  <p>Restore previous clipboard text after auto-pasting is completed.</p>
+                  <label for="check-clipboard-preserve">Keep clipboard contents</label>
+                  <p>Restore whatever you previously copied right after VoiceKey finishes pasting.</p>
                 </div>
                 <label class="switch">
                   <input type="checkbox" id="check-clipboard-preserve" checked>
@@ -1392,8 +1192,8 @@
 
               <div class="toggle-row">
                 <div class="toggle-copy">
-                  <label for="check-autostart">Launch at System Startup</label>
-                  <p>Automatically launch VoiceKey minimized in the system tray upon login.</p>
+                  <label for="check-autostart">Launch on startup</label>
+                  <p>Keep VoiceKey ready in the background whenever you sign in.</p>
                 </div>
                 <label class="switch">
                   <input type="checkbox" id="check-autostart">
@@ -1401,152 +1201,127 @@
                 </label>
               </div>
             </div>
-
-            <div class="pref-group">
-              <div class="pref-group-header">
-                <span class="pref-group-title">Timing Thresholds</span>
-                <span class="pref-group-meta">Milliseconds</span>
-              </div>
-              <div class="pref-row pref-row-split">
-                <div>
-                  <label class="field-label" for="input-silence-timeout">Silence Auto-Commit Timeout</label>
-                  <p class="field-desc">Wait duration before auto-commit (Default: 800 ms).</p>
-                  <div class="input-unit-wrap">
-                    <input type="number" id="input-silence-timeout" min="200" max="10000" step="50" value="800">
-                    <span class="input-unit">ms</span>
-                  </div>
-                </div>
-                <div>
-                  <label class="field-label" for="input-delay-ms">Clipboard Restore Debounce</label>
-                  <p class="field-desc">Delay before restoring clipboard (Default: 250 ms).</p>
-                  <div class="input-unit-wrap">
-                    <input type="number" id="input-delay-ms" min="100" max="10000" step="25" value="250">
-                    <span class="input-unit">ms</span>
-                  </div>
-                </div>
-              </div>
-            </div>
           </section>
 
-          <!-- TAB 4: VOCABULARY -->
-          <section class="tab-section" id="tab-vocabulary" role="tabpanel">
+          <!-- TAB 3: SMART CLEANUP -->
+          <section class="tab-section" id="tab-cleanup" role="tabpanel">
             <header class="section-header">
-              <h1 class="section-title">Custom Vocabulary &amp; Bias</h1>
-              <p class="section-desc">Condition the Whisper engine to accurately recognize domain-specific jargon and acronyms.</p>
+              <h1 class="section-title">Smart Cleanup</h1>
+              <p class="section-desc">Optionally tidy up filler words, format bullet lists, or polish tone automatically on your device.</p>
             </header>
 
-            <div class="pref-group">
-              <div class="pref-group-header">
-                <span class="pref-group-title">Active Vocabulary Terms</span>
-                <span class="pref-group-meta" id="vocab-count">0 terms</span>
-              </div>
-              <div class="pref-row">
-                <p class="field-desc">Technical terms conditioned into Whisper's initial decoder prompt. Press Enter or click Add Term.</p>
-                <div class="inline-action-row">
-                  <input type="text" id="new-tag-input" placeholder="Enter term (e.g., Kubernetes, PyTorch, GraphQL)" aria-label="New vocabulary term">
-                  <button type="button" class="btn btn-secondary" id="btn-add-tag">Add Term</button>
-                </div>
-                <div class="tags-container" id="vocabulary-tags"></div>
-              </div>
-            </div>
-          </section>
-
-          <!-- TAB 5: SMART AI & LLM -->
-          <section class="tab-section" id="tab-ai" role="tabpanel">
-            <header class="section-header">
-              <h1 class="section-title">Micro-LLM Smart Dictation</h1>
-              <p class="section-desc">Zero-latency fast path by default. When enabled, locally transforms speech into bullet points, formatted code, or professional messages using Ollama or local LLM engines.</p>
-            </header>
-
-            <div class="pref-group">
+            <div class="card-panel">
               <div class="toggle-row">
                 <div class="toggle-copy">
-                  <label for="check-llm-enabled">Enable Micro-LLM Post-Processing</label>
-                  <p>Runs local LLM transformations. Spoken commands (e.g. <code>"VoiceKey bullets: ..."</code>) remain supported offline via fallback rules.</p>
+                  <label for="check-llm-enabled">Enable Smart Cleanup</label>
+                  <p>Automatically rewrite and format your dictated text using a built-in writing model.</p>
                 </div>
                 <label class="switch">
                   <input type="checkbox" id="check-llm-enabled">
                   <span class="slider"></span>
                 </label>
               </div>
-            </div>
 
-            <div class="pref-group">
-              <div class="pref-row">
-                <label class="field-label" for="llm-model-select">Recommended Micro-LLM Model</label>
-                <p class="field-desc">Select which quantized local model to target for post-processing inference.</p>
-                <div class="select-wrap">
-                  <select id="llm-model-select">
-                    <option value="qwen2.5:0.5b">Qwen 2.5 0.5B (~380 MB RAM, 80-120 tok/s) - Recommended for speed</option>
-                    <option value="llama3.2:1b">Llama 3.2 1B (~750 MB RAM, 50-80 tok/s) - Balanced for natural text</option>
-                    <option value="qwen2.5:1.5b">Qwen 2.5 1.5B (~1.1 GB RAM, 35-60 tok/s) - Superior reasoning</option>
-                    <option value="custom">Custom Endpoint / Ollama Model</option>
-                  </select>
-                </div>
-                <input type="text" id="input-llm-custom-model" placeholder="Enter custom model name (e.g., mistral:7b)" style="display: none; margin-top: 8px;">
-              </div>
-
-              <div class="pref-row">
-                <label class="field-label" for="llm-mode-select">Default Transformation Behavior</label>
-                <p class="field-desc">How text should be processed when LLM post-processing is active.</p>
+              <div class="panel-row">
+                <label class="field-label" for="llm-mode-select">Writing Style</label>
+                <p class="field-desc">Choose how VoiceKey formats your text when Smart Cleanup is turned on.</p>
                 <div class="select-wrap">
                   <select id="llm-mode-select">
-                    <option value="auto">Auto (Pure Whisper fast path unless "VoiceKey bullets/clean/code:" is spoken)</option>
-                    <option value="clean">Clean Transcript (Strip filler words, stutters, false starts)</option>
-                    <option value="bullets">Bullet Points List (Format thoughts into clean markdown bullets)</option>
-                    <option value="professional">Professional Workplace (Polite formal communication)</option>
-                    <option value="casual">Casual Chat (Friendly conversational chat)</option>
-                    <option value="code">Voice to Code (Translate spoken programming into syntax)</option>
+                    <option value="auto">Auto (Only rewrite when you say a command like "VoiceKey bullets:")</option>
+                    <option value="clean">Clean up filler words and false starts</option>
+                    <option value="bullets">Format as a bullet list</option>
+                    <option value="professional">Work message (clear and polite)</option>
+                    <option value="casual">Friendly chat (natural and conversational)</option>
+                    <option value="code">Code (turn spoken programming into syntax)</option>
                   </select>
                 </div>
               </div>
+            </div>
 
-              <div class="pref-row">
-                <label class="field-label" for="input-llm-endpoint">Local API Endpoint</label>
-                <p class="field-desc">Ollama (<code>http://127.0.0.1:11434</code>), llama.cpp server (<code>http://127.0.0.1:8080</code>), or OpenAI-compatible server.</p>
+            <div class="models-stack" id="llm-models-list"></div>
+
+            <details class="advanced-disclosure" id="advanced-llm-details">
+              <summary>Advanced: Use a custom OpenAI-compatible endpoint</summary>
+              <div class="advanced-body">
+                <div class="toggle-row" style="padding: 0; border: none;">
+                  <div class="toggle-copy">
+                    <label for="check-llm-custom">Use custom endpoint instead of built-in</label>
+                    <p>Point VoiceKey at your own OpenAI-compatible server or API key.</p>
+                  </div>
+                  <label class="switch">
+                    <input type="checkbox" id="check-llm-custom">
+                    <span class="slider"></span>
+                  </label>
+                </div>
+
+                <div>
+                  <label class="field-label" for="input-llm-endpoint">Server URL</label>
+                  <div class="inline-action-row">
+                    <input type="text" id="input-llm-endpoint" placeholder="https://api.openai.com">
+                    <button type="button" class="btn btn-secondary" id="btn-test-llm">Check connection</button>
+                  </div>
+                </div>
+
+                <div>
+                  <label class="field-label" for="input-llm-custom-model">Model name</label>
+                  <input type="text" id="input-llm-custom-model" placeholder="e.g., gpt-4o-mini">
+                </div>
+
+                <div id="llm-connection-status" class="status-line">Ready</div>
+              </div>
+            </details>
+          </section>
+
+          <!-- TAB 4: WORDS & NAMES -->
+          <section class="tab-section" id="tab-words" role="tabpanel">
+            <header class="section-header">
+              <h1 class="section-title">Words &amp; Names</h1>
+              <p class="section-desc">Add names, product terms, or acronyms so VoiceKey spells them accurately.</p>
+            </header>
+
+            <div class="card-panel">
+              <div class="panel-header-row">
+                <span>Saved vocabulary</span>
+                <span id="vocab-count">0 words</span>
+              </div>
+              <div class="panel-row">
+                <p class="field-desc">Type a word or name and press Enter to add it.</p>
                 <div class="inline-action-row">
-                  <input type="text" id="input-llm-endpoint" value="http://127.0.0.1:11434">
-                  <button type="button" class="btn btn-secondary" id="btn-test-llm">Test Connection</button>
+                  <input type="text" id="new-tag-input" placeholder="Add a name, product, or term..." aria-label="New custom word">
+                  <button type="button" class="btn btn-secondary" id="btn-add-tag">Add word</button>
                 </div>
-                <div id="llm-connection-status" class="status-line">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <circle cx="12" cy="12" r="10"></circle>
-                    <line x1="12" y1="16" x2="12" y2="12"></line>
-                    <line x1="12" y1="8" x2="12.01" y2="8"></line>
-                  </svg>
-                  <span>Status: Ready</span>
-                </div>
+                <div class="tags-container" id="vocabulary-tags"></div>
               </div>
             </div>
           </section>
         </div>
 
-        <!-- Sticky Footer Bar -->
         <footer class="settings-footer">
           <div class="dirty-status" id="dirty-indicator">
             <span class="dirty-dot" aria-hidden="true"></span>
             <span id="dirty-label">All changes saved</span>
           </div>
-          <button type="button" class="btn btn-primary" id="btn-save-settings">Save &amp; Apply Changes</button>
+          <button type="button" class="btn btn-primary" id="btn-save-settings">Save changes</button>
         </footer>
       </main>
     </div>
   </div>
 
   <div class="toast" id="toast" role="status" aria-live="polite">
-    <svg class="toast-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <polyline points="20 6 9 17 4 12"></polyline>
-    </svg>
-    <span id="toast-message">Changes saved successfully!</span>
+    <span id="toast-message">Changes saved</span>
   </div>
 
   <script>
-    // Safe Tauri invocation helper
     const invoke = window.__TAURI__ ? window.__TAURI__.core.invoke : async () => {};
     const listen = window.__TAURI__ ? window.__TAURI__.event.listen : () => {};
 
     const isWindowsHost = navigator.userAgent.includes("Windows");
     const defaultClipboardDelayMs = isWindowsHost ? 600 : 300;
+    const MODEL_FRIENDLY_NAMES = {
+      "tiny.en": "Fast",
+      "base.en": "Balanced",
+      "small.en": "Precise"
+    };
 
     let currentSettings = {
       audio_device: null,
@@ -1559,6 +1334,8 @@
       custom_vocabulary: ["VoiceKey", "Rust", "Tauri", "API", "async", "Kubernetes"],
       launch_at_startup: false,
       llm_enabled: false,
+      llm_provider: "builtin",
+      llm_model_id: "qwen2.5-0.5b",
       llm_endpoint: "http://127.0.0.1:11434",
       llm_model: "qwen2.5:0.5b",
       llm_transform_mode: "auto",
@@ -1570,6 +1347,16 @@
     let recordingStartTime = null;
     let timerInterval = null;
     let toastTimeout = null;
+    let modelNameById = { ...MODEL_FRIENDLY_NAMES };
+
+    function friendlyModelName(modelId) {
+      return modelNameById[modelId] || MODEL_FRIENDLY_NAMES[modelId] || "Balanced";
+    }
+
+    function cleanDeviceLabel(name, isDefault) {
+      const cleaned = String(name || "").replace(/\s*\(\d+\s*ch,\s*\d+\s*Hz\)\s*$/i, "").trim();
+      return isDefault ? `${cleaned} (Default)` : cleaned;
+    }
 
     function markDirty(dirty) {
       const indicator = document.getElementById("dirty-indicator");
@@ -1587,27 +1374,37 @@
         kbd.textContent = (hotkeySelect && hotkeySelect.value) || currentSettings.hotkey_binding || "Ctrl+Shift+Space";
       }
       if (modelBadge) {
-        modelBadge.textContent = currentSettings.active_model || "base.en";
+        modelBadge.textContent = friendlyModelName(currentSettings.active_model || "base.en");
       }
+    }
+
+    async function loadAppVersion() {
+      try {
+        const ver = await invoke("get_app_version");
+        const el = document.getElementById("brand-version");
+        if (el && ver) el.textContent = `v${ver}`;
+      } catch (e) {}
     }
 
     // View router based on URL hash
     function updateRoute() {
       const isSettings = window.location.hash === "#settings";
-      document.documentElement.style.background = isSettings ? "var(--bg-ground)" : "transparent";
-      document.body.style.background = isSettings ? "var(--bg-ground)" : "transparent";
+      document.documentElement.style.background = isSettings ? "var(--bg-oat)" : "transparent";
+      document.body.style.background = isSettings ? "var(--bg-oat)" : "transparent";
       document.getElementById("overlay-container").style.display = isSettings ? "none" : "flex";
       document.getElementById("settings-container").style.display = isSettings ? "block" : "none";
       if (isSettings) {
+        loadAppVersion();
         loadSettingsFromBackend();
         loadModelsList();
+        loadLlmModelsList();
       }
     }
     window.addEventListener("hashchange", updateRoute);
     updateRoute();
 
     // ============================================================
-    // Overlay Capsule Logic
+    // Overlay Pill Logic
     // ============================================================
     const pillCard = document.getElementById("pill-card");
     const pillInfo = document.querySelector(".pill-info");
@@ -1661,6 +1458,12 @@
       applyOutcomeToPill(lastOutcome);
     });
 
+    function setPillCardState(stateClass) {
+      if (!pillCard) return;
+      pillCard.classList.remove("state-recording", "state-error");
+      if (stateClass) pillCard.classList.add(stateClass);
+    }
+
     function applyOutcomeToPill(outcome) {
       if (!outcome) return;
       lastOutcome = null;
@@ -1673,39 +1476,47 @@
 
       const st = outcome.status;
       if (st === "pasted") {
-        pillTitle.innerText = "Pasted!";
-        pillTimer.innerText = outcome.message || "Done";
+        pillTitle.innerText = "Pasted";
+        pillTimer.innerText = "Done";
         pillDot.className = "status-dot pasting";
+        setPillCardState("");
       } else if (st === "copied_only") {
-        pillTitle.innerText = "Copied!";
-        pillTimer.innerText = outcome.message || "Press Ctrl+V";
+        pillTitle.innerText = "Copied";
+        pillTimer.innerText = "Press Ctrl+V";
         pillDot.className = "status-dot pasting";
+        setPillCardState("");
       } else if (st === "no_model") {
         pillTitle.innerText = "No Model";
         pillTimer.innerText = "Open Settings";
         pillDot.className = "status-dot error";
+        setPillCardState("state-error");
       } else if (st === "mic_muted") {
         pillTitle.innerText = "Mic Muted";
         pillTimer.innerText = "Unmute mic";
         pillDot.className = "status-dot error";
+        setPillCardState("state-error");
       } else if (st === "mic_silent") {
         pillTitle.innerText = "Mic Silent";
         pillTimer.innerText = "Check input";
         pillDot.className = "status-dot error";
+        setPillCardState("state-error");
       } else if (st === "empty") {
         pillTitle.innerText = "No Speech";
         pillTimer.innerText = "Try again";
         pillDot.className = "status-dot transcribing";
+        setPillCardState("");
       } else {
         pillTitle.innerText = "Error";
         pillTimer.innerText = (outcome.message || "Failed").slice(0, 18);
         pillDot.className = "status-dot error";
+        setPillCardState("state-error");
       }
 
       hideTimeout = setTimeout(() => {
-        pillTitle.innerText = "VoiceKey";
+        pillTitle.innerText = "voicekey";
         pillTimer.innerText = "Ready";
         pillDot.className = "status-dot";
+        setPillCardState("");
         lastOutcome = null;
         hideTimeout = null;
         invoke("get_engine_status").then((status) => {
@@ -1733,6 +1544,7 @@
         lastOutcome = null;
         if (hideTimeout) { clearTimeout(hideTimeout); hideTimeout = null; }
         pillDot.className = "status-dot recording";
+        setPillCardState("state-recording");
         pillTitle.innerText = "Listening...";
         waveform.className = "waveform active";
         btnStop.style.display = "flex";
@@ -1750,8 +1562,9 @@
       } else if (state === "transcribing") {
         if (hideTimeout) { clearTimeout(hideTimeout); hideTimeout = null; }
         pillDot.className = "status-dot transcribing";
+        setPillCardState("");
         pillTitle.innerText = "Transcribing...";
-        pillTimer.innerText = model || "Whisper";
+        pillTimer.innerText = friendlyModelName(model);
         waveform.className = "waveform";
         btnStop.style.display = "none";
         btnCancel.style.display = "none";
@@ -1760,8 +1573,9 @@
       } else if (state === "pasting") {
         if (hideTimeout) { clearTimeout(hideTimeout); hideTimeout = null; }
         pillDot.className = "status-dot pasting";
+        setPillCardState("");
         pillTitle.innerText = "Pasting...";
-        pillTimer.innerText = "Injecting";
+        pillTimer.innerText = "Typing";
         waveform.className = "waveform";
         btnStop.style.display = "none";
         btnCancel.style.display = "none";
@@ -1777,9 +1591,10 @@
         if (lastOutcome) {
           applyOutcomeToPill(lastOutcome);
         } else if (!hideTimeout) {
-          pillTitle.innerText = "VoiceKey";
+          pillTitle.innerText = "voicekey";
           pillTimer.innerText = "Ready";
           pillDot.className = "status-dot";
+          setPillCardState("");
         }
       }
 
@@ -1860,37 +1675,26 @@
       });
     });
 
-    // Track dirty state on settings inputs
     [
       "audio-device-select",
       "hotkey-binding-select",
       "hotkey-mode-select",
       "check-spoken-punct",
-      "check-streaming-enabled",
-      "check-vad-auto-commit",
       "check-clipboard-preserve",
       "check-autostart",
-      "input-silence-timeout",
-      "input-delay-ms",
       "check-llm-enabled",
-      "llm-model-select",
-      "input-llm-custom-model",
       "llm-mode-select",
-      "input-llm-endpoint"
+      "check-llm-custom",
+      "input-llm-endpoint",
+      "input-llm-custom-model"
     ].forEach(id => {
       const el = document.getElementById(id);
       if (el) {
         el.addEventListener("change", () => {
-          if (id === "llm-model-select") {
-            const customInput = document.getElementById("input-llm-custom-model");
-            if (customInput) {
-              customInput.style.display = el.value === "custom" ? "block" : "none";
-            }
-          }
           markDirty(true);
           updateSidebarSummary();
         });
-        if (el.tagName === "INPUT" && (el.type === "text" || el.type === "number")) {
+        if (el.tagName === "INPUT" && el.type === "text") {
           el.addEventListener("input", () => markDirty(true));
         }
       }
@@ -1907,29 +1711,19 @@
           document.getElementById("check-spoken-punct").checked = settings.spoken_punctuation;
           document.getElementById("check-clipboard-preserve").checked = settings.clipboard_preserve;
           document.getElementById("check-autostart").checked = settings.launch_at_startup;
-          document.getElementById("input-delay-ms").value = settings.clipboard_delay_ms;
           document.getElementById("hotkey-mode-select").value = settings.hotkey_mode;
           document.getElementById("hotkey-binding-select").value = settings.hotkey_binding || "Ctrl+Shift+Space";
-          document.getElementById("check-streaming-enabled").checked = settings.streaming_enabled ?? true;
-          document.getElementById("check-vad-auto-commit").checked = !!settings.auto_commit_silence;
-          document.getElementById("input-silence-timeout").value = settings.silence_timeout_ms || 800;
           document.getElementById("check-llm-enabled").checked = !!settings.llm_enabled;
-          document.getElementById("input-llm-endpoint").value = settings.llm_endpoint || "http://127.0.0.1:11434";
-          const llmSelect = document.getElementById("llm-model-select");
-          const llmCustomInput = document.getElementById("input-llm-custom-model");
-          const presetModels = ["qwen2.5:0.5b", "llama3.2:1b", "qwen2.5:1.5b"];
-          const savedModel = settings.llm_model || "qwen2.5:0.5b";
-          if (presetModels.includes(savedModel)) {
-            llmSelect.value = savedModel;
-            if (llmCustomInput) llmCustomInput.style.display = "none";
-          } else {
-            llmSelect.value = "custom";
-            if (llmCustomInput) {
-              llmCustomInput.style.display = "block";
-              llmCustomInput.value = savedModel === "custom" ? "" : savedModel;
-            }
-          }
           document.getElementById("llm-mode-select").value = settings.llm_transform_mode || "auto";
+
+          const isCustom = settings.llm_provider === "custom";
+          document.getElementById("check-llm-custom").checked = isCustom;
+          document.getElementById("input-llm-endpoint").value = isCustom ? (settings.llm_endpoint || "") : "";
+          document.getElementById("input-llm-custom-model").value = isCustom ? (settings.llm_model || "") : "";
+          if (isCustom) {
+            document.getElementById("advanced-llm-details").open = true;
+          }
+
           renderVocabularyTags();
           updateSidebarSummary();
           markDirty(false);
@@ -1942,7 +1736,7 @@
           devices.forEach(d => {
             const opt = document.createElement("option");
             opt.value = d.name;
-            opt.innerText = `${d.name} (${d.channels} ch, ${d.sample_rate} Hz)${d.is_default ? " [Default]" : ""}`;
+            opt.innerText = cleanDeviceLabel(d.name, d.is_default);
             if (currentSettings.audio_device === d.name) opt.selected = true;
             devSelect.appendChild(opt);
           });
@@ -1976,13 +1770,13 @@
       const countEl = document.getElementById("vocab-count");
       const terms = currentSettings.custom_vocabulary || [];
       if (countEl) {
-        countEl.textContent = `${terms.length} ${terms.length === 1 ? "term" : "terms"}`;
+        countEl.textContent = `${terms.length} ${terms.length === 1 ? "word" : "words"}`;
       }
       container.replaceChildren();
       if (terms.length === 0) {
         const empty = document.createElement("div");
         empty.className = "tags-empty";
-        empty.textContent = "No custom terms yet. Add acronyms, library names, or domain jargon above.";
+        empty.textContent = "No custom words yet. Add names, products, or terms above.";
         container.appendChild(empty);
         return;
       }
@@ -2031,17 +1825,11 @@
       }
     });
 
+    // ============================================================
+    // Speech Models List
+    // ============================================================
     async function loadModelsList() {
       try {
-        const rec = await invoke("get_recommended_model");
-        if (rec) {
-          document.getElementById("recommendation-text").innerText = rec.reason;
-          const specsEl = document.getElementById("recommendation-specs");
-          if (specsEl) {
-            specsEl.innerText = `${rec.cpu_threads} threads${rec.has_avx2 ? " · AVX2" : ""}`;
-          }
-        }
-
         const models = await invoke("get_models_info");
         if (!Array.isArray(models)) return;
 
@@ -2055,132 +1843,130 @@
         }
 
         models.forEach(m => {
-            const safeId = m.id.replace(".", "-");
-            const card = document.createElement("div");
-            card.className = `model-card ${m.is_active ? "active" : ""}`;
-            card.id = `model-card-${safeId}`;
+          modelNameById[m.id] = m.name;
+          const safeId = m.id.replace(/[^a-zA-Z0-9_-]/g, "-");
+          const card = document.createElement("div");
+          card.className = `model-card ${m.is_active ? "active" : ""}`;
+          card.id = `model-card-${safeId}`;
 
-            const metaDiv = document.createElement("div");
-            metaDiv.className = "model-meta";
+          const metaDiv = document.createElement("div");
+          metaDiv.className = "model-meta";
 
-            const titleRow = document.createElement("div");
-            titleRow.className = "model-title-row";
+          const titleRow = document.createElement("div");
+          titleRow.className = "model-title-row";
 
-            const h2 = document.createElement("h2");
-            h2.textContent = m.name;
-            titleRow.appendChild(h2);
+          const h2 = document.createElement("h2");
+          h2.textContent = m.name;
+          titleRow.appendChild(h2);
 
-            if (m.is_recommended) {
-              const b = document.createElement("span");
-              b.className = "badge recommended";
-              b.textContent = "Recommended";
-              titleRow.appendChild(b);
-            }
-            if (m.is_downloaded) {
-              const b = document.createElement("span");
-              b.className = "badge installed";
-              b.textContent = "Installed";
-              titleRow.appendChild(b);
-            }
+          if (m.is_recommended) {
+            const b = document.createElement("span");
+            b.className = "badge recommended";
+            b.textContent = "Recommended";
+            titleRow.appendChild(b);
+          }
+          if (m.is_downloaded) {
+            const b = document.createElement("span");
+            b.className = "badge installed";
+            b.textContent = "Installed";
+            titleRow.appendChild(b);
+          }
 
-            const p = document.createElement("p");
-            p.className = "model-desc";
-            const sizeSpan = document.createElement("span");
-            sizeSpan.className = "model-size";
-            sizeSpan.textContent = `${m.size_mb.toFixed(1)} MB`;
-            p.appendChild(sizeSpan);
-            p.appendChild(document.createTextNode(` · ${m.description}`));
+          const p = document.createElement("p");
+          p.className = "model-desc";
+          p.textContent = m.description;
 
-            const progressWrap = document.createElement("div");
-            progressWrap.className = "progress-wrap";
-            progressWrap.id = `progress-${safeId}`;
+          const progressWrap = document.createElement("div");
+          progressWrap.className = "progress-wrap";
+          progressWrap.id = `progress-${safeId}`;
 
-            const progressHeader = document.createElement("div");
-            progressHeader.className = "progress-header";
-            const statusText = document.createElement("span");
-            statusText.id = `progress-status-${safeId}`;
-            statusText.textContent = "Downloading...";
-            const pctText = document.createElement("span");
-            pctText.id = `progress-pct-${safeId}`;
-            pctText.textContent = "0%";
-            progressHeader.appendChild(statusText);
-            progressHeader.appendChild(pctText);
+          const progressHeader = document.createElement("div");
+          progressHeader.className = "progress-header";
+          const statusText = document.createElement("span");
+          statusText.id = `progress-status-${safeId}`;
+          statusText.textContent = "Downloading...";
+          const pctText = document.createElement("span");
+          pctText.id = `progress-pct-${safeId}`;
+          pctText.textContent = "0%";
+          progressHeader.appendChild(statusText);
+          progressHeader.appendChild(pctText);
 
-            const progressContainer = document.createElement("div");
-            progressContainer.className = "progress-bar-container";
-            const progressFill = document.createElement("div");
-            progressFill.className = "progress-bar-fill";
-            progressFill.id = `fill-${safeId}`;
-            progressContainer.appendChild(progressFill);
+          const progressContainer = document.createElement("div");
+          progressContainer.className = "progress-bar-container";
+          const progressFill = document.createElement("div");
+          progressFill.className = "progress-bar-fill";
+          progressFill.id = `fill-${safeId}`;
+          progressContainer.appendChild(progressFill);
 
-            progressWrap.appendChild(progressHeader);
-            progressWrap.appendChild(progressContainer);
+          progressWrap.appendChild(progressHeader);
+          progressWrap.appendChild(progressContainer);
 
-            metaDiv.appendChild(titleRow);
-            metaDiv.appendChild(p);
-            metaDiv.appendChild(progressWrap);
+          metaDiv.appendChild(titleRow);
+          metaDiv.appendChild(p);
+          metaDiv.appendChild(progressWrap);
 
-            const actionsDiv = document.createElement("div");
-            actionsDiv.style.display = "flex";
-            actionsDiv.style.gap = "8px";
+          const actionsDiv = document.createElement("div");
+          actionsDiv.className = "model-actions";
 
-            const actionBtn = document.createElement("button");
-            actionBtn.type = "button";
-            if (m.is_downloaded) {
-              actionBtn.className = m.is_active ? "btn btn-active-state btn-activate" : "btn btn-primary btn-activate";
-              actionBtn.disabled = !!m.is_active;
-              actionBtn.textContent = m.is_active ? "Active" : "Activate";
-              actionBtn.addEventListener("click", async () => {
-                currentSettings.active_model = m.id;
-                await invoke("save_settings_cmd", { settings: currentSettings });
-                updateSidebarSummary();
-                markDirty(false);
-                showToast(`Switched active Whisper model to ${m.id}`);
+          const actionBtn = document.createElement("button");
+          actionBtn.type = "button";
+          if (m.is_downloaded) {
+            actionBtn.className = m.is_active ? "btn btn-active-state" : "btn btn-primary";
+            actionBtn.disabled = !!m.is_active;
+            actionBtn.textContent = m.is_active ? "Active" : "Use model";
+            actionBtn.addEventListener("click", async () => {
+              currentSettings.active_model = m.id;
+              await invoke("save_settings_cmd", { settings: currentSettings });
+              updateSidebarSummary();
+              markDirty(false);
+              showToast(`Switched speech model to ${m.name}`);
+              loadModelsList();
+            });
+
+            const deleteBtn = document.createElement("button");
+            deleteBtn.type = "button";
+            deleteBtn.className = "btn btn-secondary";
+            deleteBtn.textContent = "Delete";
+            deleteBtn.addEventListener("click", async () => {
+              deleteBtn.disabled = true;
+              try {
+                await invoke("delete_model", { modelId: m.id });
+                await loadSettingsFromBackend();
+                showToast(`Removed ${m.name}`);
                 loadModelsList();
-              });
+              } catch (err) {
+                showToast(`Delete failed: ${err}`, true);
+                deleteBtn.disabled = false;
+              }
+            });
+            actionsDiv.appendChild(actionBtn);
+            actionsDiv.appendChild(deleteBtn);
+          } else {
+            actionBtn.className = "btn btn-secondary";
+            actionBtn.textContent = "Download";
+            actionBtn.addEventListener("click", async () => {
+              actionBtn.disabled = true;
+              actionBtn.textContent = "Downloading...";
+              progressWrap.style.display = "block";
+              try {
+                await invoke("download_model", { modelId: m.id });
+                showToast(`${m.name} is ready`);
+                loadModelsList();
+              } catch (err) {
+                showToast(`Download failed: ${err}`, true);
+                actionBtn.disabled = false;
+                actionBtn.textContent = "Retry";
+                progressWrap.style.display = "none";
+              }
+            });
+            actionsDiv.appendChild(actionBtn);
+          }
 
-              const deleteBtn = document.createElement("button");
-              deleteBtn.type = "button";
-              deleteBtn.className = "btn btn-secondary";
-              deleteBtn.textContent = "Delete";
-              deleteBtn.addEventListener("click", async () => {
-                deleteBtn.disabled = true;
-                try {
-                  await invoke("delete_model", { modelId: m.id });
-                  await loadSettingsFromBackend();
-                  showToast(`Deleted model ${m.id}`);
-                  loadModelsList();
-                } catch (err) {
-                  showToast(`Delete failed: ${err}`, true);
-                  deleteBtn.disabled = false;
-                }
-              });
-              actionsDiv.appendChild(actionBtn);
-              actionsDiv.appendChild(deleteBtn);
-            } else {
-              actionBtn.className = "btn btn-secondary btn-download";
-              actionBtn.textContent = "Download";
-              actionBtn.addEventListener("click", async () => {
-                actionBtn.disabled = true;
-                actionBtn.textContent = "Downloading...";
-                progressWrap.style.display = "block";
-                try {
-                  await invoke("download_model", { modelId: m.id });
-                  showToast(`Downloaded & verified ${m.id} successfully!`);
-                  loadModelsList();
-                } catch (err) {
-                  showToast(`Download failed: ${err}`, true);
-                  actionBtn.disabled = false;
-                  actionBtn.textContent = "Retry";
-                  progressWrap.style.display = "none";
-                }
-              });
-              actionsDiv.appendChild(actionBtn);
-            }
-            card.appendChild(metaDiv);
-            card.appendChild(actionsDiv);
-            listContainer.appendChild(card);
+          card.appendChild(metaDiv);
+          card.appendChild(actionsDiv);
+          listContainer.appendChild(card);
         });
+        updateSidebarSummary();
       } catch (e) {
         console.error("Error loading models:", e);
       }
@@ -2188,21 +1974,187 @@
 
     listen("model_download_progress", (event) => {
       const data = event.payload;
-      const safeId = data.model_id.replace(".", "-");
+      const safeId = data.model_id.replace(/[^a-zA-Z0-9_-]/g, "-");
       const fillEl = document.getElementById(`fill-${safeId}`);
       const pctEl = document.getElementById(`progress-pct-${safeId}`);
       const statusEl = document.getElementById(`progress-status-${safeId}`);
-      if (fillEl) {
-        fillEl.style.width = `${data.percentage}%`;
+      if (fillEl) fillEl.style.width = `${data.percentage}%`;
+      if (pctEl) pctEl.textContent = `${Math.round(data.percentage)}%`;
+      if (statusEl) statusEl.textContent = data.status === "verifying" ? "Verifying..." : "Downloading...";
+    });
+
+    // ============================================================
+    // Built-in AI Writing Models List
+    // ============================================================
+    async function loadLlmModelsList() {
+      try {
+        const models = await invoke("get_llm_models_info");
+        if (!Array.isArray(models)) return;
+        const container = document.getElementById("llm-models-list");
+        container.innerHTML = "";
+
+        models.forEach(m => {
+          const safeId = m.id.replace(/[^a-zA-Z0-9_-]/g, "-");
+          const isSelected = (currentSettings.llm_model_id || "qwen2.5-0.5b") === m.id && m.is_downloaded;
+          const card = document.createElement("div");
+          card.className = `model-card ${isSelected ? "active" : ""}`;
+
+          const metaDiv = document.createElement("div");
+          metaDiv.className = "model-meta";
+
+          const titleRow = document.createElement("div");
+          titleRow.className = "model-title-row";
+          const h2 = document.createElement("h2");
+          h2.textContent = m.name;
+          titleRow.appendChild(h2);
+
+          if (m.is_recommended) {
+            const b = document.createElement("span");
+            b.className = "badge recommended";
+            b.textContent = "Recommended";
+            titleRow.appendChild(b);
+          }
+          if (m.is_downloaded) {
+            const b = document.createElement("span");
+            b.className = "badge installed";
+            b.textContent = "Installed";
+            titleRow.appendChild(b);
+          }
+
+          const p = document.createElement("p");
+          p.className = "model-desc";
+          p.textContent = m.description;
+
+          const progressWrap = document.createElement("div");
+          progressWrap.className = "progress-wrap";
+          progressWrap.id = `llm-progress-${safeId}`;
+
+          const progressHeader = document.createElement("div");
+          progressHeader.className = "progress-header";
+          const statusText = document.createElement("span");
+          statusText.id = `llm-progress-status-${safeId}`;
+          statusText.textContent = "Downloading...";
+          const pctText = document.createElement("span");
+          pctText.id = `llm-progress-pct-${safeId}`;
+          pctText.textContent = "0%";
+          progressHeader.appendChild(statusText);
+          progressHeader.appendChild(pctText);
+
+          const progressContainer = document.createElement("div");
+          progressContainer.className = "progress-bar-container";
+          const progressFill = document.createElement("div");
+          progressFill.className = "progress-bar-fill";
+          progressFill.id = `llm-fill-${safeId}`;
+          progressContainer.appendChild(progressFill);
+
+          progressWrap.appendChild(progressHeader);
+          progressWrap.appendChild(progressContainer);
+
+          metaDiv.appendChild(titleRow);
+          metaDiv.appendChild(p);
+          metaDiv.appendChild(progressWrap);
+
+          const actionsDiv = document.createElement("div");
+          actionsDiv.className = "model-actions";
+
+          if (m.is_downloaded) {
+            const useBtn = document.createElement("button");
+            useBtn.type = "button";
+            useBtn.className = isSelected ? "btn btn-active-state" : "btn btn-primary";
+            useBtn.disabled = isSelected;
+            useBtn.textContent = isSelected ? "Active" : "Use model";
+            useBtn.addEventListener("click", async () => {
+              currentSettings.llm_provider = "builtin";
+              currentSettings.llm_model_id = m.id;
+              document.getElementById("check-llm-custom").checked = false;
+              await invoke("save_settings_cmd", { settings: currentSettings });
+              markDirty(false);
+              showToast(`Selected ${m.name} for Smart Cleanup`);
+              loadLlmModelsList();
+            });
+
+            const delBtn = document.createElement("button");
+            delBtn.type = "button";
+            delBtn.className = "btn btn-secondary";
+            delBtn.textContent = "Delete";
+            delBtn.addEventListener("click", async () => {
+              delBtn.disabled = true;
+              try {
+                await invoke("delete_llm_model", { modelId: m.id });
+                showToast(`Removed ${m.name}`);
+                loadLlmModelsList();
+              } catch (err) {
+                showToast(`Delete failed: ${err}`, true);
+                delBtn.disabled = false;
+              }
+            });
+            actionsDiv.appendChild(useBtn);
+            actionsDiv.appendChild(delBtn);
+          } else {
+            const dlBtn = document.createElement("button");
+            dlBtn.type = "button";
+            dlBtn.className = "btn btn-secondary";
+            dlBtn.textContent = "Download";
+
+            const cancelBtn = document.createElement("button");
+            cancelBtn.type = "button";
+            cancelBtn.className = "btn btn-secondary";
+            cancelBtn.textContent = "Cancel";
+            cancelBtn.style.display = "none";
+            cancelBtn.addEventListener("click", () => {
+              invoke("cancel_llm_download", { modelId: m.id });
+            });
+
+            dlBtn.addEventListener("click", async () => {
+              dlBtn.disabled = true;
+              dlBtn.textContent = "Downloading...";
+              cancelBtn.style.display = "inline-flex";
+              progressWrap.style.display = "block";
+              try {
+                await invoke("download_llm_model", { modelId: m.id });
+                currentSettings.llm_provider = "builtin";
+                currentSettings.llm_model_id = m.id;
+                await invoke("save_settings_cmd", { settings: currentSettings });
+                showToast(`${m.name} downloaded and ready`);
+                loadLlmModelsList();
+              } catch (err) {
+                showToast(`Download stopped: ${err}`, true);
+                dlBtn.disabled = false;
+                dlBtn.textContent = "Download";
+                cancelBtn.style.display = "none";
+                progressWrap.style.display = "none";
+              }
+            });
+
+            actionsDiv.appendChild(dlBtn);
+            actionsDiv.appendChild(cancelBtn);
+          }
+
+          card.appendChild(metaDiv);
+          card.appendChild(actionsDiv);
+          container.appendChild(card);
+        });
+      } catch (e) {
+        console.error("Error loading AI models:", e);
       }
-      if (pctEl) {
-        pctEl.textContent = `${Math.round(data.percentage)}%`;
-      }
+    }
+
+    listen("llm_download_progress", (event) => {
+      const data = event.payload;
+      const safeId = data.model_id.replace(/[^a-zA-Z0-9_-]/g, "-");
+      const fillEl = document.getElementById(`llm-fill-${safeId}`);
+      const pctEl = document.getElementById(`llm-progress-pct-${safeId}`);
+      const statusEl = document.getElementById(`llm-progress-status-${safeId}`);
+      if (fillEl) fillEl.style.width = `${data.percentage}%`;
+      if (pctEl) pctEl.textContent = `${Math.round(data.percentage)}%`;
       if (statusEl) {
-        statusEl.textContent = data.status === "verifying" ? "Verifying SHA-256..." : "Downloading...";
+        statusEl.textContent = data.status === "verifying" ? "Verifying..." : "Downloading...";
       }
     });
 
+    // ============================================================
+    // Save & Test Actions
+    // ============================================================
     document.getElementById("btn-save-settings").addEventListener("click", async () => {
       currentSettings.audio_device = document.getElementById("audio-device-select").value || null;
       currentSettings.hotkey_mode = document.getElementById("hotkey-mode-select").value;
@@ -2210,22 +2162,23 @@
       currentSettings.spoken_punctuation = document.getElementById("check-spoken-punct").checked;
       currentSettings.clipboard_preserve = document.getElementById("check-clipboard-preserve").checked;
       currentSettings.launch_at_startup = document.getElementById("check-autostart").checked;
-      currentSettings.clipboard_delay_ms = parseInt(document.getElementById("input-delay-ms").value) || defaultClipboardDelayMs;
-      currentSettings.streaming_enabled = document.getElementById("check-streaming-enabled").checked;
-      currentSettings.auto_commit_silence = document.getElementById("check-vad-auto-commit").checked;
-      currentSettings.silence_timeout_ms = parseInt(document.getElementById("input-silence-timeout").value) || 800;
       currentSettings.llm_enabled = document.getElementById("check-llm-enabled").checked;
-      currentSettings.llm_endpoint = document.getElementById("input-llm-endpoint").value.trim() || "http://127.0.0.1:11434";
-      const llmSelectVal = document.getElementById("llm-model-select").value;
-      const llmCustomVal = (document.getElementById("input-llm-custom-model")?.value || "").trim();
-      currentSettings.llm_model = (llmSelectVal === "custom" && llmCustomVal) ? llmCustomVal : llmSelectVal;
       currentSettings.llm_transform_mode = document.getElementById("llm-mode-select").value;
+
+      const useCustom = document.getElementById("check-llm-custom").checked;
+      currentSettings.llm_provider = useCustom ? "custom" : "builtin";
+      if (useCustom) {
+        const ep = document.getElementById("input-llm-endpoint").value.trim();
+        const cm = document.getElementById("input-llm-custom-model").value.trim();
+        if (ep) currentSettings.llm_endpoint = ep;
+        if (cm) currentSettings.llm_model = cm;
+      }
 
       try {
         await invoke("save_settings_cmd", { settings: currentSettings });
         updateSidebarSummary();
         markDirty(false);
-        showToast("Settings saved and applied successfully!");
+        showToast("Settings saved");
       } catch (e) {
         showToast("Failed to save settings: " + e, true);
       }
@@ -2234,28 +2187,31 @@
     function setLlmStatus(tone, text) {
       const statusEl = document.getElementById("llm-connection-status");
       statusEl.className = "status-line" + (tone ? ` ${tone}` : "");
-      const span = statusEl.querySelector("span");
-      if (span) span.textContent = text;
+      statusEl.textContent = text;
     }
 
     document.getElementById("btn-test-llm").addEventListener("click", async () => {
-      const endpoint = document.getElementById("input-llm-endpoint").value.trim() || "http://127.0.0.1:11434";
+      const endpoint = document.getElementById("input-llm-endpoint").value.trim();
+      if (!endpoint) {
+        setLlmStatus("err", "Enter a server URL first.");
+        return;
+      }
       const btn = document.getElementById("btn-test-llm");
       btn.disabled = true;
-      btn.textContent = "Testing...";
-      setLlmStatus("", "Testing connection to " + endpoint + "...");
+      btn.textContent = "Checking...";
+      setLlmStatus("", "Checking connection...");
       try {
         const ok = await invoke("test_llm_connection", { endpoint });
         if (ok) {
-          setLlmStatus("ok", "Connected to local LLM server successfully.");
+          setLlmStatus("ok", "Connected.");
         } else {
-          setLlmStatus("warn", "Server check returned non-200. Offline fallback rules remain active.");
+          setLlmStatus("err", "Server did not respond cleanly. Built-in fallback rules remain active.");
         }
       } catch (err) {
-        setLlmStatus("err", "Cannot reach " + endpoint + " (" + err + "). Offline fallback rules active.");
+        setLlmStatus("err", "Cannot reach server. Built-in fallback rules remain active.");
       } finally {
         btn.disabled = false;
-        btn.textContent = "Test Connection";
+        btn.textContent = "Check connection";
       }
     });
 
@@ -2263,11 +2219,11 @@
       const toast = document.getElementById("toast");
       const msgEl = document.getElementById("toast-message");
       if (toastTimeout) clearTimeout(toastTimeout);
-      msgEl.textContent = msg;
-      toast.className = `toast show ${isError ? "error" : "success"}`;
+      msgEl.innerText = msg;
+      toast.className = "toast visible" + (isError ? " error" : "");
       toastTimeout = setTimeout(() => {
         toast.className = "toast";
-      }, 3000);
+      }, 2800);
     }
   </script>
 </body>

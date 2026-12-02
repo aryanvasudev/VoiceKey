@@ -74,11 +74,11 @@ pub fn setup_tray(
     let mute_item =
         CheckMenuItem::with_id(app, "mute", "Mute Microphone", true, false, None::<&str>)?;
 
-    // Whisper Model Submenu
+    // Speech Model Submenu
     let model_tiny_item = CheckMenuItem::with_id(
         app,
         "model_tiny",
-        "tiny.en (Fastest)",
+        "Fast",
         true,
         false,
         None::<&str>,
@@ -86,7 +86,7 @@ pub fn setup_tray(
     let model_base_item = CheckMenuItem::with_id(
         app,
         "model_base",
-        "base.en (Default)",
+        "Balanced (Recommended)",
         true,
         true,
         None::<&str>,
@@ -94,14 +94,14 @@ pub fn setup_tray(
     let model_small_item = CheckMenuItem::with_id(
         app,
         "model_small",
-        "small.en (Accurate)",
+        "Precise",
         true,
         false,
         None::<&str>,
     )?;
     let model_submenu = Submenu::with_items(
         app,
-        "Whisper Model",
+        "Speech Model",
         true,
         &[&model_tiny_item, &model_base_item, &model_small_item],
     )?;
@@ -120,7 +120,7 @@ pub fn setup_tray(
     let overlay_item =
         MenuItem::with_id(app, "overlay", "Show Floating Overlay", true, None::<&str>)?;
     let settings_item =
-        MenuItem::with_id(app, "settings", "Settings & Models...", true, None::<&str>)?;
+        MenuItem::with_id(app, "settings", "Settings...", true, None::<&str>)?;
     let quit_item = MenuItem::with_id(app, "quit", "Quit VoiceKey", true, None::<&str>)?;
 
     let separator1 = PredefinedMenuItem::separator(app)?;

@@ -68,35 +68,35 @@ pub struct ModelDownloadProgress {
     pub status: String,
 }
 
-/// Official verified GGML Whisper models from HuggingFace / ggerganov.
+/// Official verified speech models from HuggingFace / ggerganov.
 pub fn get_available_presets() -> Vec<ModelPreset> {
     vec![
         ModelPreset {
             id: "tiny.en".into(),
-            name: "Whisper Tiny (English)".into(),
+            name: "Fast".into(),
             filename: "ggml-tiny.en.bin".into(),
             url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en.bin"
                 .into(),
             expected_sha256: "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f"
                 .into(),
             size_bytes: 77_704_715,
-            description: "Fastest inference (~50ms) with minimal memory footprint (< 100MB)".into(),
+            description: "Best for older computers or quick replies where instant response matters most.".into(),
         },
         ModelPreset {
             id: "base.en".into(),
-            name: "Whisper Base (English)".into(),
+            name: "Balanced".into(),
             filename: "ggml-base.en.bin".into(),
             url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin"
                 .into(),
             expected_sha256: "a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002"
                 .into(),
             size_bytes: 147_964_211,
-            description: "Default balanced model (~120ms) with high accuracy for daily dictation"
+            description: "Recommended for everyday writing, emails, and notes with solid accuracy."
                 .into(),
         },
         ModelPreset {
             id: "small.en".into(),
-            name: "Whisper Small (English)".into(),
+            name: "Precise".into(),
             filename: "ggml-small.en.bin".into(),
             url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en.bin"
                 .into(),
@@ -104,7 +104,7 @@ pub fn get_available_presets() -> Vec<ModelPreset> {
                 .into(),
             size_bytes: 487_614_201,
             description:
-                "Highest accuracy (~400ms) for complex coding terms and specialized jargon".into(),
+                "Best accuracy for specialized terms, names, and longer sentences.".into(),
         },
     ]
 }
@@ -190,15 +190,16 @@ pub fn recommend_model() -> RecommendedModelDto {
     #[cfg(not(target_arch = "x86_64"))]
     let has_avx2 = false;
 
-    let (model_id, reason) = if threads >= 8 && has_avx2 {
-        ("base.en".into(), "High-performance CPU with AVX2 acceleration detected. base.en provides instant, highly accurate dictation.".into())
-    } else if threads >= 4 {
+    let (model_id, reason) = if threads >= 4 && (threads >= 8 && has_avx2 || threads >= 4) {
         (
             "base.en".into(),
-            "Multi-core CPU detected. base.en provides an optimal speed/accuracy balance.".into(),
+            "Balanced is recommended for your computer for quick, accurate everyday dictation.".into(),
         )
     } else {
-        ("tiny.en".into(), "Constrained CPU detected. tiny.en provides lightweight, ultra-low latency transcription.".into())
+        (
+            "tiny.en".into(),
+            "Fast is recommended for your computer for instant, responsive dictation.".into(),
+        )
     };
 
     RecommendedModelDto {

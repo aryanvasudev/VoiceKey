@@ -476,6 +476,11 @@ pub fn delete_llm_model(model_id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn get_app_version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
+#[tauri::command]
 pub fn get_llm_runtime_status() -> crate::llm_runtime::LlmRuntimeStatus {
     crate::llm_runtime::global_runtime().status()
 }
