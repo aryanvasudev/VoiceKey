@@ -90,7 +90,8 @@ PartOf=graphical-session.target
 
 [Service]
 Type=simple
-ExecStart=${BIN_DIR}/voicekey-desktop
+PassEnvironment=DISPLAY WAYLAND_DISPLAY XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS
+ExecStart=${BIN_DIR}/voicekey-desktop --minimized
 Restart=on-failure
 RestartSec=3
 

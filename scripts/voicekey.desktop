@@ -17,4 +17,4 @@ Exec=voicekey-cli toggle
 
 [Desktop Action OpenSettings]
 Name=Settings & Models
-Exec=voicekey-desktop
+Exec=voicekey-desktop --settings

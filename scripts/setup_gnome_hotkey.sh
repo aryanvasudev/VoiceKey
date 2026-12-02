@@ -6,7 +6,6 @@ set -euo pipefail
 
 BINDING_NAME="VoiceKey Dictation"
 BINDING_PATH="/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/voicekey/"
-F9_BINDING_PATH="/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/voicekey-f9/"
 DEFAULT_KEY="<Control><Shift>space"
 KEY_COMBINATION="${1:-$DEFAULT_KEY}"
 
@@ -55,23 +54,17 @@ EOF
     exit 0
 fi
 
-echo "Configuring GNOME shortcuts for VoiceKey..."
-echo "  Action:    $VOICEKEY_CLI toggle"
-echo "  Primary:   $KEY_COMBINATION ($BINDING_PATH)"
-echo "  Secondary: F9 ($F9_BINDING_PATH)"
+echo "Configuring GNOME shortcut for VoiceKey..."
+echo "  Action:  $VOICEKEY_CLI toggle"
+echo "  Binding: $KEY_COMBINATION ($BINDING_PATH)"
 
 # Set primary binding details
 gsettings set "org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:$BINDING_PATH" name "$BINDING_NAME"
 gsettings set "org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:$BINDING_PATH" command "$VOICEKEY_CLI toggle"
 gsettings set "org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:$BINDING_PATH" binding "$KEY_COMBINATION"
 
-# Set F9 binding details
-gsettings set "org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:$F9_BINDING_PATH" name "VoiceKey Dictation (F9)"
-gsettings set "org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:$F9_BINDING_PATH" command "$VOICEKEY_CLI toggle"
-gsettings set "org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:$F9_BINDING_PATH" binding "F9"
-
 # Append to custom-keybindings list safely using sys.argv
-python3 - "$BINDING_PATH" "$F9_BINDING_PATH" <<'EOF'
+python3 - "$BINDING_PATH" <<'EOF'
 import ast, subprocess, sys
 
 res = subprocess.run(
@@ -95,5 +88,5 @@ print("Updated GNOME custom-keybindings list.")
 EOF
 
 echo ""
-echo "Successfully configured global hotkeys: $KEY_COMBINATION and F9 -> '$VOICEKEY_CLI toggle'"
-echo "Test it now by opening any text field and pressing: $KEY_COMBINATION or F9"
+echo "Successfully configured global hotkey: $KEY_COMBINATION -> '$VOICEKEY_CLI toggle'"
+echo "Test it now by opening any text field and pressing: $KEY_COMBINATION"

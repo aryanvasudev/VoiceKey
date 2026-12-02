@@ -120,16 +120,16 @@ log_step "1/5 Checking & installing system prerequisites..."
 if [[ "$SKIP_SUDO" == false ]]; then
     if command -v dnf >/dev/null 2>&1; then
         log_info "Detected Fedora / RHEL package manager (dnf)"
-        sudo dnf install -y alsa-lib-devel webkit2gtk4.1-devel libayatana-appindicator-gtk3 libayatana-appindicator-gtk3-devel libdbusmenu-gtk3 openssl-devel wl-clipboard libevdev libnotify 2>/dev/null || true
+        sudo dnf install -y alsa-lib-devel webkit2gtk4.1-devel libayatana-appindicator-gtk3 libayatana-appindicator-gtk3-devel libdbusmenu-gtk3 openssl-devel wl-clipboard libevdev libnotify
         log_success "System dependencies configured."
     elif command -v apt-get >/dev/null 2>&1; then
         log_info "Detected Debian / Ubuntu package manager (apt)"
         sudo apt-get update -y
-        sudo apt-get install -y libasound2-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libssl-dev librsvg2-dev wl-clipboard libevdev2 libnotify-bin 2>/dev/null || true
+        sudo apt-get install -y libasound2-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libssl-dev librsvg2-dev wl-clipboard libevdev2 libnotify-bin
         log_success "System dependencies configured."
     elif command -v pacman >/dev/null 2>&1; then
         log_info "Detected Arch Linux package manager (pacman)"
-        sudo pacman -S --needed --noconfirm alsa-lib webkit2gtk-4.1 libayatana-appindicator openssl wl-clipboard libevdev libnotify 2>/dev/null || true
+        sudo pacman -S --needed --noconfirm alsa-lib webkit2gtk-4.1 libayatana-appindicator openssl wl-clipboard libevdev libnotify
         log_success "System dependencies configured."
     fi
 else
@@ -202,7 +202,8 @@ PartOf=graphical-session.target
 
 [Service]
 Type=simple
-ExecStart=${BIN_DIR}/voicekey-desktop
+PassEnvironment=DISPLAY WAYLAND_DISPLAY XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS
+ExecStart=${BIN_DIR}/voicekey-desktop --minimized
 Restart=on-failure
 RestartSec=3
 

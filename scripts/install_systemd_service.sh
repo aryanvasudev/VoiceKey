@@ -51,7 +51,8 @@ After=graphical-session.target pipewire.service sound.target
 
 [Service]
 Type=simple
-ExecStart=$DESKTOP_BIN
+PassEnvironment=DISPLAY WAYLAND_DISPLAY XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS
+ExecStart=$DESKTOP_BIN --minimized
 Restart=on-failure
 RestartSec=3s
 

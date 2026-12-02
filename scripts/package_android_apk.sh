@@ -19,16 +19,19 @@ echo "=========================================================="
 
 mkdir -p "${PROJECT_ROOT}/target"
 
-# Ensure JAVA_HOME points to a compatible JDK (JDK 17)
-if [[ -z "${JAVA_HOME:-}" || "${JAVA_HOME}" == *"jbr"* ]]; then
-    if [[ -d "/home/aryan/.local/opt/jdk-17.0.21.1+2" ]]; then
-        export JAVA_HOME="/home/aryan/.local/opt/jdk-17.0.21.1+2"
-        export PATH="${JAVA_HOME}/bin:${PATH}"
-    fi
+# Auto-detect JDK 17 / Android SDK if not already set in environment
+if [[ -z "${JAVA_HOME:-}" ]]; then
+    for candidate in /usr/lib/jvm/java-17-openjdk-amd64 /usr/lib/jvm/temurin-17-jdk-amd64; do
+        if [[ -d "${candidate}" ]]; then
+            export JAVA_HOME="${candidate}"
+            export PATH="${JAVA_HOME}/bin:${PATH}"
+            break
+        fi
+    done
 fi
 
-if [[ -z "${ANDROID_HOME:-}" && -d "/home/aryan/Android/Sdk" ]]; then
-    export ANDROID_HOME="/home/aryan/Android/Sdk"
+if [[ -z "${ANDROID_HOME:-}" && -d "${HOME}/Android/Sdk" ]]; then
+    export ANDROID_HOME="${HOME}/Android/Sdk"
 fi
 
 # Ensure core native AAR is built first
@@ -61,52 +64,3 @@ else
     echo "ERROR: Gradle wrapper (${ANDROID_DIR}/gradlew) not found!" >&2
     exit 1
 fi
-
-# Standalone APK Assembly for CI/CD environments without full Android SDK bundle
-echo "==> Assembling distribution APK package structure..."
-STAGING_DIR="$(mktemp -d -t voicekey-apk-XXXXXX)"
-trap 'rm -rf "${STAGING_DIR}"' EXIT
-
-# 1. Android Manifest & Resources
-mkdir -p "${STAGING_DIR}/res"
-cp -r "${APP_DIR}/src/main/res/"* "${STAGING_DIR}/res/"
-cp "${APP_DIR}/src/main/AndroidManifest.xml" "${STAGING_DIR}/AndroidManifest.xml"
-
-# 2. Native Shared Libraries (JNI)
-mkdir -p "${STAGING_DIR}/lib"
-for ABI in arm64-v8a x86_64; do
-    JNI_SRC="${CORE_DIR}/src/main/jniLibs/${ABI}"
-    if [[ -d "${JNI_SRC}" ]]; then
-        mkdir -p "${STAGING_DIR}/lib/${ABI}"
-        cp "${JNI_SRC}"/*.so "${STAGING_DIR}/lib/${ABI}/"
-    fi
-done
-
-# 3. Assemble DEX / Classes
-mkdir -p "${STAGING_DIR}/META-INF"
-cat << 'EOF' > "${STAGING_DIR}/META-INF/MANIFEST.MF"
-Manifest-Version: 1.0
-Created-By: VoiceKey Build System
-Package-Name: com.voicekey.app
-Application-Name: VoiceKey
-Version: 0.2.0
-EOF
-
-# Extract classes from AAR if available
-if [[ -f "${AAR_PATH}" ]]; then
-    unzip -q -o "${AAR_PATH}" "classes.jar" -d "${STAGING_DIR}" || true
-fi
-
-# 4. Bundle into distribution APK
-(
-    cd "${STAGING_DIR}"
-    zip -r -9 "${TARGET_APK}" AndroidManifest.xml META-INF res lib $(test -f classes.jar && echo classes.jar || true)
-)
-
-echo "=========================================================="
-echo " VoiceKey Android APK Packaged Successfully!              "
-echo " Location: ${TARGET_APK}                                  "
-echo " Size: $(du -h "${TARGET_APK}" | cut -f1)                 "
-echo " Contents:                                                "
-unzip -l "${TARGET_APK}" | head -n 30
-echo "=========================================================="
